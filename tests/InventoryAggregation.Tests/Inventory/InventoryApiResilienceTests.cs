@@ -3,7 +3,6 @@ using InventoryAggregation.Api.Inventory;
 using InventoryAggregation.Tests.Support;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using System.Diagnostics.CodeAnalysis;
 using System.Net;
 
 namespace InventoryAggregation.Tests.Inventory;

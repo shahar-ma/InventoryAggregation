@@ -1,5 +1,4 @@
 using InventoryAggregation.Api.Aggregation;
-using InventoryAggregation.Api.Domain;
 using InventoryAggregation.Tests.Support;
 using System.Diagnostics.CodeAnalysis;
 
