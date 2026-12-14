@@ -20,8 +20,6 @@ public sealed class PagedInventoryRecordSource(
     IOptions<InventoryApiOptions> options,
     ILogger<PagedInventoryRecordSource> logger) : IInventoryRecordSource
 {
-    internal sealed record PageExpectation(int PageSize, int TotalPages, int TotalRecords);
-
     /// <summary>Fetches every page and returns the de-duplicated dataset.</summary>
     /// <param name="cancellationToken">Cancels page retrieval.</param>
     /// <returns>The complete raw dataset and the number of identical duplicates discarded.</returns>

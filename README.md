@@ -8,7 +8,7 @@ into **failing honestly** when that is not possible.
 
 ## Prerequisites
 
-* .NET 10 SDK (10.0.100 or newer). `global.json` pins the SDK band and opts `dotnet test` into the
+* .NET 11 SDK (11.0.101 or newer). `global.json` pins the SDK band and opts `dotnet test` into the
   **Microsoft Testing Platform** runner, which xunit.v3 4.x requires.
 * The Inventory API base URL and API key from your assignment email.
 
@@ -186,3 +186,4 @@ re-fetched up to `MaxPageAttempts` times (a short/empty 200 is often transient),
 * A `lastUpdated` without a UTC offset is outside the documented contract; `System.Text.Json` behaviour applies.
 * Coverage is gated at 100% line/branch for the production assembly via `scripts/coverage.ps1`; compiler-generated async state
   machine branches can occasionally make the branch figure differ slightly between tool versions - the script prints exactly what is uncovered.
+* **Worst-case latency:** Each page allows up to `MaxPageAttempts` (default 3) content attempts, each bounded by `Resilience:TotalTimeout` (default 60s), across `MaxConcurrentRequests` (default 4). A persistently slow upstream can therefore take several minutes before failing; an overall operation deadline (`CancellationTokenSource` timeout around `GetAllAsync`) would bound total wall-clock time if stricter SLAs are needed.

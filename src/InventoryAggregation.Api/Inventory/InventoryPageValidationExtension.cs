@@ -1,5 +1,3 @@
-using static InventoryAggregation.Api.Inventory.PagedInventoryRecordSource;
-
 namespace InventoryAggregation.Api.Inventory;
 
 internal static class InventoryPageValidationExtension

@@ -23,7 +23,7 @@ internal static class InventoryLoggingExtensions
     private static readonly Action<ILogger, int, Exception?> LogApiPageCallRejectedDelegate =
     LoggerMessage.Define<int>(
         logLevel: LogLevel.Warning,
-        eventId: new EventId(1004, nameof(LogApiPageCallTimeout)),
+        eventId: new EventId(1004, nameof(LogApiPageCallRejected)),
         formatString: "Inventory API call for page {Page} was rejected by the resilience pipeline.");
 
     private static readonly Action<ILogger, int, Exception?> LogApiPageCallReturnInvalidContentDelegate =
@@ -53,7 +53,7 @@ internal static class InventoryLoggingExtensions
     private static readonly Action<ILogger, int, int, Exception?> LogUnexpectedPageSizeDelegate =
         LoggerMessage.Define<int, int> (
         logLevel: LogLevel.Information,
-        eventId: new EventId(1008, nameof(LogUnexpectedPageSize)),
+        eventId: new EventId(1009, nameof(LogUnexpectedPageSize)),
         formatString: "expected {ExpectedCount} records but received {Count}");
 
     internal static void LogApiPageCallCanceled(this ILogger logger, int page, Exception? exception = null)

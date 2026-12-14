@@ -2,7 +2,6 @@ using InventoryAggregation.Api.Configuration;
 using InventoryAggregation.Api.Domain;
 using InventoryAggregation.Api.Inventory;
 using InventoryAggregation.Tests.Support;
-using Microsoft.CodeAnalysis;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Options;
