@@ -2,8 +2,6 @@ using InventoryAggregation.Api.Domain;
 
 namespace InventoryAggregation.Api.Aggregation;
 
-public sealed record SanitizationResult(IReadOnlyList<InventoryRecord> Records, IReadOnlyList<string> Problems);
-
 /// <summary>
 /// Turns raw upstream records into validated ones. A record that cannot be trusted (missing or negative values) is
 /// excluded and explained rather than being guessed at or allowed to corrupt a total. Pure and HTTP-free.
@@ -40,6 +38,10 @@ public static class RecordSanitizer
         return new SanitizationResult(records, problems);
     }
 
+    /// <summary>Converts one raw record, or explains why it cannot be trusted.</summary>
+    /// <param name="raw">The raw record, possibly <see langword="null"/>.</param>
+    /// <param name="problem">The reason the record was rejected, or an empty string when it is valid.</param>
+    /// <returns>The validated record, or <see langword="null"/> when the record is rejected.</returns>
     private static InventoryRecord? TryConvert(RawInventoryRecord? raw, out string problem)
     {
         if (raw is null)

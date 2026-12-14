@@ -154,7 +154,7 @@ re-fetched up to `MaxPageAttempts` times (a short/empty 200 is often transient),
 
 | Open question | Decision |
 |---|---|
-| Duplicate ids | Identical repeats are dropped and counted (`summary.duplicatesDiscarded`). Same id with *different* content fails retrieval (502): we cannot know which is right. Stricter alternative: fail on any duplicate. |
+| Duplicate ids | Identical repeats are dropped and counted (`summary.duplicatesDiscarded`). By default, conflicting records (same id, different content) fail retrieval (502): we cannot know which is right. When lenient duplicate handling is enabled (`AllowLenientDuplicates`), conflicting records with a newer `lastUpdated` replace the earlier entry while older, tied, or `null`-timestamped conflicts are discarded and counted in `summary.duplicatesDiscarded`. Stricter alternative: fail on any duplicate. |
 | Invalid records (missing field, negative price/quantity, blank name/category) | Excluded from all figures, counted in `summary.invalidRecordsExcluded` and described in `summary.warnings` (first 50). A structurally broken *page* (bad JSON, wrong types) fails the whole call. |
 | Category matching | Trimmed and case-insensitive (`electronics` = `Electronics `); display name is the spelling used by the lowest-id record. |
 | Money | `decimal` throughout; each category total rounded to 2 dp, half away from zero. |

@@ -197,4 +197,18 @@ public class InventoryEndpointTests(ApiFactory factory) : IClassFixture<ApiFacto
         RetrievedInventory ri = await misconfigured.Behavior();
         Assert.NotNull(ri);
     }
+
+    [Theory]
+    [InlineData("/api/inventory/categories?minValue=-1")]
+    [InlineData("/api/inventory/categories?sortBy=invalidField")]
+    public async Task GetCategories_WithInvalidQueryParameters_Returns400ProblemDetails(string url)
+    {
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync(url, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        if (response.Content.Headers.ContentType is not null)
+            Assert.Equal("application/problem+json", response.Content.Headers.ContentType.MediaType);
+    }
 }

@@ -4,8 +4,10 @@ using InventoryAggregation.Api.Inventory;
 using InventoryAggregation.Tests.Support;
 using Microsoft.CodeAnalysis;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Options;
+using System.Diagnostics.CodeAnalysis;
 
 namespace InventoryAggregation.Tests.Inventory;
 
@@ -269,5 +271,66 @@ public class PagedInventoryRecordSourceTests
         await cts.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Create(Dataset(10)).GetAllAsync(cts.Token));
+    }
+
+    [Fact]
+    public async Task GetAllAsync_WhenAllowLenientDuplicatesEnabled_KeepsRecordWithLatestLastUpdated()
+    {
+        var t1 = new DateTimeOffset(2026, 10, 15, 10, 0, 0, TimeSpan.Zero);
+        var t2 = new DateTimeOffset(2026, 10, 15, 12, 0, 0, TimeSpan.Zero);
+
+        var older = new RawInventoryRecord(1001, "Printer v1", "Electronics", 100m, 5, t1);
+        var newer = new RawInventoryRecord(1001, "Printer v2", "Electronics", 120m, 8, t2);
+        var tie = new RawInventoryRecord(1001, "Printer tie", "Electronics", 130m, 9, t2);
+
+        var client = new FakePageClient((_, _, _) => TestData.Page(1, 20, 1, 3, older, newer, tie));
+
+        var options = Options.Create(new InventoryApiOptions
+        {
+            BaseUrl = "https://example.test",
+            ApiKey = "test-key",
+            PageSize = 20,
+            AllowLenientDuplicates = true,
+        });
+
+        var sut = new PagedInventoryRecordSource(client, options, NullLogger<PagedInventoryRecordSource>.Instance);
+        var result = await sut.GetAllAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, result.DuplicatesDiscarded);
+        var item = Assert.Single(result.Records);
+        Assert.NotNull(item);
+        Assert.Equal("Printer v2", item.Name);
+    }
+
+    [Fact]
+    public async Task GetAllAsync_WhenOverallTimeoutExpires_ThrowsTimeoutInventoryDataException()
+    {
+        var slowClient = new DelegateInventoryPageClient((_, _, ct) =>
+        {
+            var tcs = new TaskCompletionSource<InventoryPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ct.Register(() => tcs.TrySetCanceled(ct));
+            return tcs.Task;
+        });
+
+        var options = Options.Create(new InventoryApiOptions
+        {
+            BaseUrl = "https://example.test",
+            ApiKey = "test-key",
+            PageSize = 20,
+            OverallTimeout = TimeSpan.FromMilliseconds(30),
+        });
+
+        var sut = new PagedInventoryRecordSource(slowClient, options, NullLogger<PagedInventoryRecordSource>.Instance);
+
+        var ex = await Assert.ThrowsAsync<InventoryDataException>(
+            () => sut.GetAllAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(InventoryDataFailure.Timeout, ex.Failure);
+    }
+
+    private sealed class DelegateInventoryPageClient(
+        Func<int, int, CancellationToken, Task<InventoryPage>> getPageAsync) : IInventoryPageClient
+    {
+        public Task<InventoryPage> GetPageAsync(int page, int pageSize, CancellationToken cancellationToken) =>
+            getPageAsync(page, pageSize, cancellationToken);
     }
 }

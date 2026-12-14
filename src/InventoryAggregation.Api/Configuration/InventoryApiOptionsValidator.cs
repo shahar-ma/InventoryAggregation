@@ -18,6 +18,7 @@ public sealed class InventoryApiOptionsValidator : IValidateOptions<InventoryApi
 
         ValidateConnection(options, failures);
         ValidatePaging(options, failures);
+        ValidateCaching(options, failures);
         ValidateResilience(options.Resilience, failures);
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
@@ -49,7 +50,24 @@ public sealed class InventoryApiOptionsValidator : IValidateOptions<InventoryApi
         Require(options.MaxConcurrentRequests is >= 1 and <= 16, $"{Prefix}:MaxConcurrentRequests must be between 1 and 16.", failures);
         Require(options.MaxPages is >= 1 and <= 10_000, $"{Prefix}:MaxPages must be between 1 and 10000.", failures);
         Require(options.MaxPageAttempts is >= 1 and <= 10, $"{Prefix}:MaxPageAttempts must be between 1 and 10.", failures);
+        Require(options.OverallTimeout > TimeSpan.Zero, $"{Prefix}:OverallTimeout must be positive.", failures);
+        Require(Enum.IsDefined(options.DuplicateHandling), $"{Prefix}:DuplicateHandling must be a defined value (Fail or KeepLatest).", failures);
+    }
+
+    /// <summary>Cache freshness, stale-if-error and background-refresh settings, including how they relate to each other.</summary>
+    private static void ValidateCaching(InventoryApiOptions options, List<string> failures)
+    {
+        const string Prefix = InventoryApiOptions.SectionName;
+
         Require(options.CacheDuration >= TimeSpan.Zero, $"{Prefix}:CacheDuration must not be negative.", failures);
+        Require(options.MaxStale >= TimeSpan.Zero, $"{Prefix}:MaxStale must not be negative.", failures);
+        Require(options.RefreshInterval > TimeSpan.Zero, $"{Prefix}:RefreshInterval must be positive.", failures);
+
+        // A refresh slower than the cache lifetime would let the entry expire before it is renewed, defeating the warm-up.
+        Require(
+            !options.WarmUpEnabled || options.CacheDuration == TimeSpan.Zero || options.RefreshInterval < options.CacheDuration,
+            $"{Prefix}:RefreshInterval must be shorter than CacheDuration when WarmUpEnabled is true.",
+            failures);
     }
 
     private static void ValidateResilience(InventoryApiResilienceOptions options, List<string> failures)

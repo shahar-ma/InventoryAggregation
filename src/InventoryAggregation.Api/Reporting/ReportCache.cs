@@ -1,5 +1,6 @@
 using InventoryAggregation.Api.Configuration;
-using InventoryAggregation.Api.Domain;
+using InventoryAggregation.Api.Infrastructure;
+using InventoryAggregation.Api.Inventory;
 using Microsoft.Extensions.Options;
 
 namespace InventoryAggregation.Api.Reporting;
@@ -9,9 +10,12 @@ namespace InventoryAggregation.Api.Reporting;
 /// every inbound request would be wasteful, and N simultaneous callers must not trigger N simultaneous rebuilds. Failures
 /// are never cached. A <see cref="InventoryApiOptions.CacheDuration"/> of zero disables caching.
 /// </summary>
-public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvider clock) : IDisposable
+/// <param name="options">Configuration controlling cache TTL (<see cref="InventoryApiOptions.CacheDuration"/>) and stale fallback window (<see cref="InventoryApiOptions.MaxStale"/>).</param>
+/// <param name="clock">The time provider used to evaluate cache expiration and staleness age.</param>
+/// <param name="logger">The logger used to record upstream refresh failures when falling back to stale data.</param> 
+public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvider clock, ILogger<ReportCache> logger) : IDisposable
 {
-    private sealed record Entry(InventoryReport Report, DateTimeOffset ExpiresAt);
+    private sealed record Entry(SanitizedInventoryBatch Batch, DateTimeOffset ExpiresAt);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile Entry? _entry;
@@ -24,43 +28,69 @@ public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvi
     /// <param name="cancellationToken">Cancels waiting for the cache or building the report.</param>
     /// <returns>The cached or newly created report.</returns>
     /// <exception cref="ObjectDisposedException">The current instance has already been disposed.</exception>
-    /// <exception cref="OperationCanceledException"></exception>
-    public async Task<InventoryReport> GetOrCreateAsync(
-        Func<CancellationToken, Task<InventoryReport>> factory,
+    /// <exception cref="OperationCanceledException">The operation was canceled via <paramref name="cancellationToken"/>.</exception>
+    public async Task<CacheLookupResult> GetOrCreateAsync(
+        Func<CancellationToken, Task<SanitizedInventoryBatch>> factory,
         CancellationToken cancellationToken)
     {
         if (GetFresh() is { } cached)
         {
-            return cached;
+            return new CacheLookupResult(cached, IsStale: false);
         }
 
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            // Another caller may have rebuilt the report while this one waited for the gate.
             if (GetFresh() is { } rebuilt)
             {
-                return rebuilt;
+                return new CacheLookupResult(rebuilt, IsStale: false);
             }
 
-            var report = await factory(cancellationToken);
-
-            var ttl = options.Value.CacheDuration;
-            if (ttl > TimeSpan.Zero)
+            try
             {
-                _entry = new Entry(report, clock.GetUtcNow() + ttl);
-            }
+                var batch = await factory(cancellationToken);
 
-            return report;
+                var ttl = options.Value.CacheDuration;
+                if (ttl > TimeSpan.Zero)
+                {
+                    _entry = new Entry(batch, clock.GetUtcNow() + ttl);
+                }
+
+                return new CacheLookupResult(batch, IsStale: false);
+            }
+            catch (InventoryDataException ex) when (TryGetStale(out var staleBatch))
+            {
+                logger.LogGetOrCreateReportFailure(ex.Failure, staleBatch.FetchedAtUtc, ex);
+                return new CacheLookupResult(staleBatch, IsStale: true);
+            }
         }
         finally
         {
             _gate.Release();
         }
     }
-    private InventoryReport? GetFresh()
+    private SanitizedInventoryBatch? GetFresh()
     {
         var entry = _entry;
-        return entry is not null && entry.ExpiresAt > clock.GetUtcNow() ? entry.Report : null;
+        return entry is not null && entry.ExpiresAt > clock.GetUtcNow() ? entry.Batch : null;
+    }
+
+    private bool TryGetStale(out SanitizedInventoryBatch batch)
+    {
+        var entry = _entry;
+        var maxStale = options.Value.MaxStale;
+
+        if (entry is not null && maxStale > TimeSpan.Zero)
+        {
+            var agePastExpiry = clock.GetUtcNow() - entry.ExpiresAt;
+            if (agePastExpiry <= maxStale)
+            {
+                batch = entry.Batch;
+                return true;
+            }
+        }
+
+        batch = null!;
+        return false;
     }
 }

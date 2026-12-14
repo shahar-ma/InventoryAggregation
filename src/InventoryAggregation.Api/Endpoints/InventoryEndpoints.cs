@@ -1,3 +1,4 @@
+using InventoryAggregation.Api.Aggregation;
 using InventoryAggregation.Api.Contracts;
 using InventoryAggregation.Api.Inventory;
 using InventoryAggregation.Api.Reporting;
@@ -5,8 +6,12 @@ using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace InventoryAggregation.Api.Endpoints;
 
+/// <summary>Defines HTTP endpoints for querying aggregated inventory reports.</summary>
 public static class InventoryEndpoints
 {
+    private static readonly string[] validSortNames = Enum.GetNames<QuerySortField>();
+
+    /// <summary>Route path for the aggregated inventory categories endpoint.</summary>
     public const string CategoriesRoute = "/api/inventory/categories";
 
     /// <summary>Maps the inventory category report endpoint.</summary>
@@ -18,7 +23,7 @@ public static class InventoryEndpoints
             .WithName("GetInventoryCategories")
             .WithTags("Inventory")
             .WithSummary("Get inventory aggregated by category")
-            .WithDescription("Returns available inventory grouped by category, with category totals, contributing items, and data-quality statistics. Zero-quantity and invalid records are excluded from category results and reported in the summary. No caller API key is required. A 502 indicates invalid or inconsistent upstream data, a 503 indicates the upstream service is unavailable, and a 504 indicates it did not respond within configured time limits.")
+            .WithDescription("Returns available inventory grouped by category, with category totals, contributing items, and data-quality statistics. Zero-quantity and invalid records are excluded by default and reported in the summary. Supports optional filtering by category or minimum value, including zero-quantity records, and sorting. No caller API key is required. A 400 indicates invalid query parameters, a 502 indicates invalid or inconsistent upstream data, a 503 indicates the upstream service is unavailable, and a 504 indicates it did not respond within configured time limits.")
             .Produces<InventoryReportResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status502BadGateway)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
@@ -27,11 +32,25 @@ public static class InventoryEndpoints
         return routes;
     }
 
-    private static async Task<IResult> GetCategoriesAsync(IInventoryReportService reports, CancellationToken cancellationToken)
+    private static async Task<IResult> GetCategoriesAsync(
+            IInventoryReportService reports,
+            string? category = null,
+            decimal? minValue = null,
+            bool includeZero = false,
+            string? sortBy = null,
+            CancellationToken cancellationToken = default)
     {
+        var errors = ValidateQuery(minValue, sortBy);
+        if (errors.Count > 0)
+        {
+            return TypedResults.ValidationProblem(errors);
+        }
+
         try
         {
-            var report = await reports.GetReportAsync(cancellationToken);
+            sortBy ??= "Category";
+            var query = new ReportQuery(category, minValue, includeZero, Enum.Parse<QuerySortField>(sortBy,true));
+            var report = await reports.GetReportAsync(query, cancellationToken);
             return TypedResults.Ok(InventoryReportMapper.ToResponse(report));
         }
         catch (InventoryDataException ex)
@@ -40,19 +59,37 @@ public static class InventoryEndpoints
         }
     }
 
+    private static Dictionary<string, string[]> ValidateQuery(decimal? minValue, string? sortBy)
+    {
+        var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
+
+        if (minValue is < 0)
+        {
+            errors["minValue"] = ["minValue must be greater than or equal to 0."];
+        }
+
+        if (sortBy is not null && !validSortNames.Contains(sortBy, StringComparer.InvariantCultureIgnoreCase))
+        {
+            errors["sortBy"] = [$"sortBy must be one of: {string.Join(", ", validSortNames)}."];
+        }
+
+        return errors;
+    }
+
     // Deliberately generic: upstream details (hostnames, status codes, ids) stay in the logs, not in the response.
     private static ProblemHttpResult ToProblem(InventoryDataException ex)
     {
-        var (status, title) = ex.Failure switch
+        var (status, title, code) = ex.Failure switch
         {
-            InventoryDataFailure.Timeout => (StatusCodes.Status504GatewayTimeout, "The inventory service timed out."),
-            InventoryDataFailure.Unavailable => (StatusCodes.Status503ServiceUnavailable, "The inventory service is unavailable."),
-            _ => (StatusCodes.Status502BadGateway, "The inventory service returned data that could not be used."),
+            InventoryDataFailure.Timeout => (StatusCodes.Status504GatewayTimeout, "The inventory service timed out.", "upstream_timeout"),
+            InventoryDataFailure.Unavailable => (StatusCodes.Status503ServiceUnavailable, "The inventory service is unavailable.", "upstream_unavailable"),
+            _ => (StatusCodes.Status502BadGateway, "The inventory service returned data that could not be used.", "upstream_invalid_data"),
         };
 
         return TypedResults.Problem(
             statusCode: status,
             title: title,
-            detail: "A complete and consistent inventory dataset could not be retrieved. Please try again later.");
+            detail: "A complete and consistent inventory dataset could not be retrieved. Please try again later.",
+            extensions: new Dictionary<string, object?> { ["code"] = code });
     }
 }

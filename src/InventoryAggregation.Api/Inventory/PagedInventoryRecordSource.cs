@@ -14,91 +14,144 @@ namespace InventoryAggregation.Api.Inventory;
 /// between pages, and that the page holds exactly the number of records its position implies. Because the expected counts of
 /// all pages sum to totalRecords, a dataset that passes every page check is complete. A page that fails is re-fetched
 /// a bounded number of times (a short or empty 200 is often transient) and then fails the whole retrieval.
+/// The whole walk is bounded by <see cref="InventoryApiOptions.OverallTimeout"/>.
 /// </remarks>
+/// <param name="client">Fetches one page from the upstream.</param>
+/// <param name="options">Paging, deadline and duplicate-handling settings.</param>
+/// <param name="logger">Logger for validation retries and duplicate resolution.</param>
 public sealed class PagedInventoryRecordSource(
     IInventoryPageClient client,
     IOptions<InventoryApiOptions> options,
     ILogger<PagedInventoryRecordSource> logger) : IInventoryRecordSource
 {
+    /// <summary>What the first page promised about the dataset; every later page must agree with it.</summary>
+    /// <param name="PageSize">The page size the server actually used.</param>
+    /// <param name="TotalPages">The total number of pages.</param>
+    /// <param name="TotalRecords">The total number of records.</param>
     internal sealed record PageExpectation(int PageSize, int TotalPages, int TotalRecords);
 
     /// <summary>Fetches every page and returns the de-duplicated dataset.</summary>
     /// <param name="cancellationToken">Cancels page retrieval.</param>
     /// <returns>The complete raw dataset and the number of identical duplicates discarded.</returns>
-    /// <exception cref="InventoryDataException">The upstream response is incomplete, inconsistent, or exceeds configured limits.</exception>
+    /// <exception cref="InventoryDataException">The upstream response is incomplete, inconsistent, exceeds configured limits, or the overall deadline passes.</exception>
     public async Task<RetrievedInventory> GetAllAsync(CancellationToken cancellationToken)
     {
         var settings = options.Value;
 
-        var first = await FetchPageAsync(1, settings.PageSize, expected: null, settings.MaxPageAttempts, cancellationToken);
+        using var deadlineCts = settings.OverallTimeout > TimeSpan.Zero
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            : null;
 
-        if (first.TotalPages > settings.MaxPages)
+        deadlineCts?.CancelAfter(settings.OverallTimeout);
+
+        var effectiveToken = deadlineCts?.Token ?? cancellationToken;
+
+        try
+        {
+            var first = await FetchPageAsync(1, settings.PageSize, expected: null, settings.MaxPageAttempts, effectiveToken);
+
+            if (first.TotalPages > settings.MaxPages)
+            {
+                throw new InventoryDataException(
+                    InventoryDataFailure.InvalidResponse,
+                    $"The inventory API reports {first.TotalPages} pages, which exceeds the configured safety limit of {settings.MaxPages}.");
+            }
+
+            var expectation = new PageExpectation(first.PageSize, first.TotalPages, first.TotalRecords);
+            var pages = new InventoryPage[Math.Max(1, first.TotalPages)];
+            pages[0] = first;
+
+            await Parallel.ForEachAsync(
+                Enumerable.Range(2, Math.Max(0, first.TotalPages - 1)),
+                new ParallelOptions { MaxDegreeOfParallelism = settings.MaxConcurrentRequests, CancellationToken = effectiveToken },
+                async (page, token) =>
+                {
+                    pages[page - 1] = await FetchPageAsync(page, expectation.PageSize, expectation, settings.MaxPageAttempts, token);
+                });
+
+            var retrieved = Deduplicate([.. pages.SelectMany(static p => p.Records)], settings.AllowLenientDuplicates);
+            logger.LogRetrievedRecords(retrieved.Records.Count, pages.Length, retrieved.DuplicatesDiscarded);
+            return retrieved;
+        }
+        catch (OperationCanceledException ex) when (deadlineCts is not null && deadlineCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             throw new InventoryDataException(
-                InventoryDataFailure.InvalidResponse,
-                $"The inventory API reports {first.TotalPages} pages, which exceeds the configured safety limit of {settings.MaxPages}.");
+                InventoryDataFailure.Timeout,
+                $"Retrieving all inventory pages exceeded the overall timeout of {settings.OverallTimeout}.",
+                ex);
         }
-
-        // The server's echoed page size is authoritative: if it clamps our request, later pages use its size.
-        var expectation = new PageExpectation(first.PageSize, first.TotalPages, first.TotalRecords);
-        var pages = new InventoryPage[Math.Max(1, first.TotalPages)];
-        pages[0] = first;
-
-        await Parallel.ForEachAsync(
-            Enumerable.Range(2, Math.Max(0, first.TotalPages - 1)),
-            new ParallelOptions { MaxDegreeOfParallelism = settings.MaxConcurrentRequests, CancellationToken = cancellationToken },
-            async (page, token) =>
-            {
-                pages[page - 1] = await FetchPageAsync(page, expectation.PageSize, expectation, settings.MaxPageAttempts, token);
-            });
-
-        var retrieved = Deduplicate([.. pages.SelectMany(static p => p.Records)]);
-        logger.LogRetrievedRecords(retrieved.Records.Count, pages.Length, retrieved.DuplicatesDiscarded);
-        return retrieved;
     }
 
     /// <summary>
-    /// Ids are documented as unique. An identical repeat is discarded and counted; two different records with the same id
-    /// mean we cannot know which is right, so retrieval fails rather than guessing.
+    /// Ids are documented as unique. An identical repeat is always discarded and counted. Two different records with the
+    /// same id mean we cannot know which is right: <see cref="DuplicatePolicy.Fail"/> aborts the retrieval,
+    /// <see cref="DuplicatePolicy.KeepLatest"/> keeps the record updated most recently (the first seen on a tie) and logs it.
     /// </summary>
-    private static RetrievedInventory Deduplicate(List<RawInventoryRecord?> records)
+    /// <param name="records">Every record received, in page order.</param>
+    /// <param name="allowLenientDuplicates">What to do with conflicting duplicates.</param>
+    /// <returns>The unique records and the number of duplicates dropped.</returns>
+    /// <exception cref="InventoryDataException">Conflicting duplicates were found and <paramref name="allowLenientDuplicates"/> is <c>true</c>"/>.</exception>
+    private static RetrievedInventory Deduplicate(List<RawInventoryRecord?> records, bool allowLenientDuplicates)
     {
-        var firstById = new Dictionary<long, RawInventoryRecord>();
-        var unique = new List<RawInventoryRecord?>(records.Count);
+        var byId = new Dictionary<long, RawInventoryRecord>();
+        var output = new List<RawInventoryRecord?>(records.Count);
+        var indexById = new Dictionary<long, int>();
         var duplicates = 0;
 
         foreach (var record in records)
         {
             if (record is null || record.Id is null)
             {
-                // Cannot be de-duplicated; the sanitizer will report it.
-                unique.Add(record);
+                output.Add(record);
                 continue;
             }
 
             var id = record.Id.Value;
 
-            if (firstById.TryAdd(id, record))
+            if (byId.TryAdd(id, record))
             {
-                unique.Add(record);
+                indexById[id] = output.Count;
+                output.Add(record);
                 continue;
             }
 
-            if (firstById[id] != record)
+            var existing = byId[id];
+            if (existing == record)
+            {
+                duplicates++;
+                continue;
+            }
+
+            if (!allowLenientDuplicates)
             {
                 throw new InventoryDataException(
                     InventoryDataFailure.InvalidResponse,
                     $"The inventory API returned conflicting records for id {id}.");
             }
 
+            // Latest lastUpdated wins; keep existing on tie for deterministic ordering.
+            if (record.LastUpdated > existing.LastUpdated)
+            {
+                byId[id] = record;
+                output[indexById[id]] = record;
+            }
+
             duplicates++;
         }
 
-        return new RetrievedInventory(unique, duplicates);
+        return new RetrievedInventory(output, duplicates);
     }
 
+    /// <summary>Fetches one page, re-fetching up to <paramref name="maxAttempts"/> times while its content fails validation.</summary>
+    /// <param name="page">The one-based page number.</param>
+    /// <param name="requestedPageSize">The page size to request.</param>
+    /// <param name="expected">What the first page promised, or <see langword="null"/> when fetching the first page itself.</param>
+    /// <param name="maxAttempts">How many times to fetch before giving up.</param>
+    /// <param name="cancellationToken">Cancels the fetch.</param>
+    /// <returns>A page that passed validation.</returns>
+    /// <exception cref="InventoryDataException">The page still fails validation after the last attempt.</exception>
     private async Task<InventoryPage> FetchPageAsync(
-            int page,
+        int page,
         int requestedPageSize,
         PageExpectation? expected,
         int maxAttempts,

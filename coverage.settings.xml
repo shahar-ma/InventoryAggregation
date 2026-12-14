@@ -8,5 +8,20 @@
       </Include>
     </ModulePaths>
     <SkipAutoProperties>True</SkipAutoProperties>
+	<Attributes>
+		<Exclude>
+			<Attribute>^System\.Diagnostics\.DebuggerHiddenAttribute$</Attribute>
+			<Attribute>^System\.Diagnostics\.DebuggerNonUserCodeAttribute$</Attribute>
+			<Attribute>^System\.CodeDom\.Compiler\.GeneratedCodeAttribute$</Attribute>
+			<Attribute>^System\.Runtime\.CompilerServices\.CompilerGeneratedAttribute$</Attribute>
+		</Exclude>
+	</Attributes>
+	<Sources>
+		<Exclude>
+			<Source>.*\.g\.cs$</Source>
+			<Source>.*\.g\.i\.cs$</Source>
+			<Source>.*\.designer\.cs$</Source>
+		</Exclude>
+	</Sources>	  
   </CodeCoverage>
 </Configuration>
