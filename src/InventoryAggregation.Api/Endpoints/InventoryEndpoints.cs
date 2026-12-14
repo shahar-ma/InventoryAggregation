@@ -1,5 +1,6 @@
 using InventoryAggregation.Api.Aggregation;
 using InventoryAggregation.Api.Contracts;
+using InventoryAggregation.Api.Infrastructure;
 using InventoryAggregation.Api.Inventory;
 using InventoryAggregation.Api.Reporting;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -23,8 +24,11 @@ public static class InventoryEndpoints
             .WithName("GetInventoryCategories")
             .WithTags("Inventory")
             .WithSummary("Get inventory aggregated by category")
-            .WithDescription("Returns available inventory grouped by category, with category totals, contributing items, and data-quality statistics. Zero-quantity and invalid records are excluded by default and reported in the summary. Supports optional filtering by category or minimum value, including zero-quantity records, and sorting. No caller API key is required. A 400 indicates invalid query parameters, a 502 indicates invalid or inconsistent upstream data, a 503 indicates the upstream service is unavailable, and a 504 indicates it did not respond within configured time limits.")
+            .WithDescription("Returns available inventory grouped by category, with category totals, contributing items, and data-quality statistics. Zero-quantity and invalid records are excluded by default and reported in the summary. Supports optional filtering by category or minimum value, including zero-quantity records, and sorting. Requires a Bearer JWT with the inventory.read scope. A 400 indicates invalid query parameters, 401/403 indicate missing or insufficient credentials, a 502 indicates invalid or inconsistent upstream data, a 503 indicates the upstream service is unavailable, and a 504 indicates it did not respond within configured time limits.")
+            .RequireAuthorization(SecurityPolicies.InventoryRead)
             .Produces<InventoryReportResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status502BadGateway)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .ProducesProblem(StatusCodes.Status504GatewayTimeout);

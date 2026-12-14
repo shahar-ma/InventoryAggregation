@@ -19,6 +19,9 @@ into **failing honestly** when that is not possible.
 | `InventoryApi:BaseUrl` | `src/InventoryAggregation.Api/appsettings.json` | Replace the `REPLACE-WITH-INVENTORY-API-HOST` placeholder. Must be https (http only for loopback). |
 | `InventoryApi:ApiKey` | **user-secrets or environment variable - never a file in the repo** | Required; the app refuses to start without it. |
 | `InventoryApi:ApiKeyHeaderName` | `appsettings.json` | Defaults to `X-Api-Key`. **Adjust to whatever header your assignment email specifies.** |
+| `Authentication:Authority` | `appsettings.json` | OIDC / OAuth 2.0 issuer URL used to validate Bearer JWTs. Must be https (http only for loopback). |
+| `Authentication:Audience` | `appsettings.json` | Expected `aud` claim identifying this API (defaults to `inventory-aggregation-api`). |
+| `Authentication:RequiredScope` | `appsettings.json` | Scope required by the `InventoryRead` policy (`scope` or `scp` claim; defaults to `inventory.read`). |
 
 Set the API key (pick one):
 #### ![Bash](assets/bash-title.svg)
@@ -38,7 +41,7 @@ Every other setting (page size, concurrency, retry/timeout/circuit-breaker value
 #### ![Bash](assets/bash-title.svg)
 ```bash
 dotnet run --project src/InventoryAggregation.Api
-curl http://localhost:5080/api/inventory/categories
+curl -H "Authorization: Bearer <your-jwt>" http://localhost:5080/api/inventory/categories
 ```
 
 ### Endpoint
@@ -68,6 +71,9 @@ Failures return RFC 9457 `application/problem+json` with a generic message (deta
 
 | Status | Meaning |
 |---|---|
+| 401 | Missing, expired, or invalid Bearer JWT |
+| 403 | Authenticated caller lacks the required scope (`inventory.read` by default) |
+| 429 | Rate limit exceeded (100 requests/minute per `sub` claim, client IP, or anonymous) |
 | 503 | Upstream unreachable, returned 5xx/408/429 after retries, or the circuit breaker is open |
 | 504 | Upstream did not answer within the time limits |
 | 502 | Upstream answered with something unusable (4xx, malformed JSON, inconsistent or incomplete dataset) |
@@ -75,7 +81,7 @@ Failures return RFC 9457 `application/problem+json` with a generic message (deta
 
 ## API documentation
 
-When running in the Development environment, Swagger UI is available at `/swagger`, and the OpenAPI document is served at `/swagger/v1/swagger.json`. The document describes `GET /api/inventory/categories`, its success and Problem Details responses, and the response fields. Swagger UI and the document are not served in other environments by default.
+When running in the Development environment, Swagger UI is available at `/swagger`, and the OpenAPI document is served at `/swagger/v1/swagger.json`. The document describes `GET /api/inventory/categories`, its Bearer JWT security requirement (with an **Authorize** button in Swagger UI), its success and Problem Details responses, and the response fields. Swagger UI and the document are not served in other environments by default.
 
 ## Test
 #### ![Bash](assets/bash-title.svg)
@@ -118,14 +124,16 @@ $env:INVENTORY_RUN_BENCHMARKS="true"; dotnet test -c Release --filter-method "*R
 ## Architecture note
 
 ```
-HTTP GET --> InventoryEndpoints --> IInventoryReportService --> ReportCache (single-flight, TTL)
-                                          |
-                                          +--> IInventoryRecordSource  (PagedInventoryRecordSource: pagination + integrity checks)
-                                          |        +--> IInventoryPageClient  (InventoryPageClient: the ONLY code that knows HTTP)
-                                          |                 +--> HttpClient from IHttpClientFactory + standard resilience handler
-                                          +--> RecordSanitizer  (validate/convert raw records)
-                                          +--> IInventoryAggregator (pure grouping/totals)
+HTTP GET --> Auth + RateLimiter + AuthZ --> InventoryEndpoints --> IInventoryReportService --> ReportCache (single-flight, TTL)
+                                                                            |
+                                                                            +--> IInventoryRecordSource  (PagedInventoryRecordSource: pagination + integrity checks)
+                                                                            |        +--> IInventoryPageClient  (InventoryPageClient: the ONLY code that knows HTTP)
+                                                                            |                 +--> HttpClient from IHttpClientFactory + standard resilience handler
+                                                                            +--> RecordSanitizer  (validate/convert raw records)
+                                                                            +--> IInventoryAggregator (pure grouping/totals)
 ```
+
+* **`SecurityServiceCollectionExtensions`** - configures JWT Bearer authentication (`AuthOptions` validated at startup by `AuthOptionsValidator`), a deny-by-default fallback authorization policy, the `InventoryRead` scope policy (`scope` or `scp` claim), and per-caller fixed-window rate limiting (partitioned by `sub`, client IP, or `"anonymous"`).
 
 * **`InventoryPageClient`** - one page per call; turns every HTTP/JSON outcome into a page or an `InventoryDataException`
   with a coarse failure kind. Typed client via `IHttpClientFactory`; redirects disabled so the API key cannot be forwarded.
@@ -180,7 +188,8 @@ re-fetched up to `MaxPageAttempts` times (a short/empty 200 is often transient),
 * Resilience settings are read once at startup (changing them needs a restart); other settings use `IOptions`.
 * The report cache is in-process and single-entry; with several instances each would walk the upstream. A distributed cache
   or conditional requests (ETag) would be next if the dataset were large or changing.
-* The service's own endpoint has no authentication, rate limiting or HTTPS redirection - out of scope here, required before real exposure.
+* HTTPS redirection is not enabled in the app pipeline (HSTS is enabled outside Development; terminate TLS at the reverse proxy or configure HTTPS endpoints in production).
+* Replace the placeholder `Authentication:Authority` in `appsettings.json` with your Identity Provider's URL before deploying.
 * No health endpoint; no OpenTelemetry beyond what the resilience/HTTP libraries emit by default.
 * A permanently inconsistent upstream (e.g. persistently overlapping pages) yields a 502, not a best-effort partial answer, by design.
 * A `lastUpdated` without a UTC offset is outside the documented contract; `System.Text.Json` behaviour applies.
