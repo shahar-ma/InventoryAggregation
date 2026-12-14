@@ -8,7 +8,7 @@ into **failing honestly** when that is not possible.
 
 ## Prerequisites
 
-* .NET 11 SDK (11.0.101 or newer). `global.json` pins the SDK band and opts `dotnet test` into the
+* .NET 11 SDK (11.0.100 or newer). `global.json` pins the SDK band and opts `dotnet test` into the
   **Microsoft Testing Platform** runner, which xunit.v3 4.x requires.
 * The Inventory API base URL and API key from your assignment email.
 
