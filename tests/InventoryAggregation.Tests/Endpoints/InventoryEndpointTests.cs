@@ -3,6 +3,7 @@ using InventoryAggregation.Api.Endpoints;
 using InventoryAggregation.Api.Inventory;
 using InventoryAggregation.Tests.Support;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http.Json;
@@ -44,12 +45,17 @@ public class InventoryEndpointTests(ApiFactory factory) : IClassFixture<ApiFacto
             .GetProperty("get");
 
         Assert.Equal("Get inventory aggregated by category", operation.GetProperty("summary").GetString());
-        Assert.Contains("No caller API key is required", operation.GetProperty("description").GetString());
+        Assert.Contains("Requires a Bearer JWT with the inventory.read scope", operation.GetProperty("description").GetString());
         var responses = operation.GetProperty("responses");
         Assert.True(responses.TryGetProperty("200", out _));
+        Assert.True(responses.TryGetProperty("401", out _));
+        Assert.True(responses.TryGetProperty("403", out _));
         Assert.True(responses.TryGetProperty("502", out _));
         Assert.True(responses.TryGetProperty("503", out _));
         Assert.True(responses.TryGetProperty("504", out _));
+
+        var securitySchemes = document.RootElement.GetProperty("components").GetProperty("securitySchemes");
+        Assert.True(securitySchemes.TryGetProperty("Bearer", out _));
 
         var schemas = document.RootElement.GetProperty("components").GetProperty("schemas");
         Assert.Contains("Available inventory", schemas.GetProperty("CategoryResponse").GetProperty("description").GetString());
@@ -71,7 +77,7 @@ public class InventoryEndpointTests(ApiFactory factory) : IClassFixture<ApiFacto
     public async Task SwaggerEndpoints_AreNotServedOutsideDevelopment()
     {
         using var production = new ProductionApiFactory();
-        using var client = production.CreateClient();
+        using var client = production.CreateAuthenticatedClient();
 
         using var documentResponse = await client.GetAsync("/swagger/v1/swagger.json", Ct.Token);
         using var uiResponse = await client.GetAsync("/swagger/index.html", Ct.Token);
@@ -91,7 +97,7 @@ public class InventoryEndpointTests(ApiFactory factory) : IClassFixture<ApiFacto
                 TestData.Raw(3001, "Toys", -1m, 1),           // invalid: excluded and reported
             ],
             0));
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAuthenticatedClient();
 
         using var response = await client.GetAsync(InventoryEndpoints.CategoriesRoute, Ct.Token);
 
@@ -124,13 +130,16 @@ public class InventoryEndpointTests(ApiFactory factory) : IClassFixture<ApiFacto
         Assert.Equal(1, summary.GetProperty("zeroQuantityRecordsExcluded").GetInt32());
         Assert.Equal(2, summary.GetProperty("availableRecords").GetInt32());
         Assert.Equal(1, summary.GetProperty("warnings").GetArrayLength());
+        Assert.EndsWith("Z", summary.GetProperty("generatedAt").GetString());
+        Assert.EndsWith("Z", summary.GetProperty("dataFetchedAt").GetString());
+        Assert.True(summary.GetProperty("isComplete").GetBoolean());
     }
 
     [Fact]
     public async Task Get_WithNoData_ReturnsAnEmptyList()
     {
         factory.Behavior = () => Task.FromResult(new RetrievedInventory([], 0));
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAuthenticatedClient();
 
         var json = await client.GetFromJsonAsync<JsonElement>(InventoryEndpoints.CategoriesRoute, Ct.Token);
 
@@ -144,7 +153,7 @@ public class InventoryEndpointTests(ApiFactory factory) : IClassFixture<ApiFacto
     public async Task Get_WhenUpstreamFails_ReturnsAProblemDetailsWithoutInternalDetail(InventoryDataFailure failure, HttpStatusCode expected)
     {
         factory.Behavior = () => throw new InventoryDataException(failure, "secret-upstream-host.internal returned HTTP 500");
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAuthenticatedClient();
 
         using var response = await client.GetAsync(InventoryEndpoints.CategoriesRoute, Ct.Token);
         var body = await response.Content.ReadAsStringAsync(Ct.Token);
@@ -160,7 +169,7 @@ public class InventoryEndpointTests(ApiFactory factory) : IClassFixture<ApiFacto
     public async Task Get_WhenSomethingUnexpectedBreaks_StillReturnsAProblemDetails()
     {
         factory.Behavior = () => throw new InvalidOperationException("kaboom");
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAuthenticatedClient();
 
         using var response = await client.GetAsync(InventoryEndpoints.CategoriesRoute, Ct.Token);
 
@@ -172,7 +181,7 @@ public class InventoryEndpointTests(ApiFactory factory) : IClassFixture<ApiFacto
     [Fact]
     public async Task UnknownRoutes_Return404()
     {
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAuthenticatedClient();
 
         using var response = await client.GetAsync("/api/nope", Ct.Token);
 
@@ -196,5 +205,87 @@ public class InventoryEndpointTests(ApiFactory factory) : IClassFixture<ApiFacto
         using var misconfigured = new NoApiKeyFactory();
         RetrievedInventory ri = await misconfigured.Behavior();
         Assert.NotNull(ri);
+    }
+
+    [Theory]
+    [InlineData("/api/inventory/categories?minValue=-1")]
+    [InlineData("/api/inventory/categories?sortBy=invalidField")]
+    public async Task GetCategories_WithInvalidQueryParameters_Returns400ProblemDetails(string url)
+    {
+        using var client = factory.CreateAuthenticatedClient();
+
+        var response = await client.GetAsync(url, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        if (response.Content.Headers.ContentType is not null)
+            Assert.Equal("application/problem+json", response.Content.Headers.ContentType.MediaType);
+    }
+
+    [Fact]
+    public async Task Get_WithoutAuthentication_Returns401ProblemDetails()
+    {
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync(InventoryEndpoints.CategoriesRoute, Ct.Token);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        if (response.Content.Headers.ContentType is not null)
+            Assert.Equal("application/problem+json", response.Content.Headers.ContentType.MediaType);
+    }
+
+    [Theory]
+    [InlineData("other.scope")]
+    [InlineData(null)]
+    public async Task Get_WithoutRequiredScope_Returns403ProblemDetails(string? scope)
+    {
+        using var client = factory.CreateAuthenticatedClient(scope: scope);
+
+        using var response = await client.GetAsync(InventoryEndpoints.CategoriesRoute, Ct.Token);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        if (response.Content.Headers.ContentType is not null)
+            Assert.Equal("application/problem+json", response.Content.Headers.ContentType.MediaType);
+    }
+
+    [Theory]
+    [InlineData("scope", "profile inventory.read")]
+    [InlineData("scp", "inventory.read")]
+    public async Task Get_WithValidScopeClaimVariant_Returns200(string claimType, string scopeValue)
+    {
+        factory.Behavior = () => Task.FromResult(new RetrievedInventory([], 0));
+        using var client = factory.CreateAuthenticatedClient(scope: scopeValue, scopeClaimType: claimType);
+
+        using var response = await client.GetAsync(InventoryEndpoints.CategoriesRoute, Ct.Token);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task JwtBearer_WithoutTestAuthOverride_RejectsUnauthenticatedRequests()
+    {
+        using var realAuthFactory = new RealJwtAuthFactory();
+        using var client = realAuthFactory.CreateClient();
+
+        using var response = await client.GetAsync(InventoryEndpoints.CategoriesRoute, Ct.Token);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task RateLimiter_UsesRemoteIpAddress_WhenUserIsUnauthenticated()
+    {
+        var context = await factory.Server.SendAsync(ctx =>
+        {
+            ctx.Request.Method = HttpMethods.Get;
+            ctx.Request.Path = InventoryEndpoints.CategoriesRoute;
+            ctx.Connection.RemoteIpAddress = IPAddress.Loopback;
+        }, Ct.Token);
+
+        Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+    }
+
+    private sealed class RealJwtAuthFactory : ApiFactory
+    {
+        protected override bool EnableTestAuth => false;
     }
 }

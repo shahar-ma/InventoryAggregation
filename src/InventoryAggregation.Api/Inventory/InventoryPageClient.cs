@@ -12,10 +12,10 @@ namespace InventoryAggregation.Api.Inventory;
 /// total timeouts and the circuit breaker are applied by the resilience handler in the HTTP pipeline; this class turns
 /// whatever comes out of that pipeline - a response or an exception - into a page or an <see cref="InventoryDataException"/>.
 /// </summary>
+/// <param name="httpClient">The factory-created client, already configured with the base address and handler pipeline.</param>
+/// <param name="logger">Logger for upstream call failures.</param>
 public sealed class InventoryPageClient(HttpClient httpClient, ILogger<InventoryPageClient> logger) : IInventoryPageClient
 {
-    private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
-
     /// <summary>Retrieves and parses one page of inventory records from the upstream API.</summary>
     /// <param name="page">The one-based page number to retrieve.</param>
     /// <param name="pageSize">The requested number of records per page.</param>
@@ -36,7 +36,8 @@ public sealed class InventoryPageClient(HttpClient httpClient, ILogger<Inventory
                 throw FromStatusCode(response.StatusCode, page);
             }
 
-            var dto = await response.Content.ReadFromJsonAsync<InventoryPageDto>(SerializerOptions, cancellationToken);
+            // Source-generated metadata (InventoryJsonContext) instead of reflection; same web-default options as before.
+            var dto = await response.Content.ReadFromJsonAsync(InventoryJsonContext.Default.InventoryPageDto, cancellationToken);
 
             return ToPage(dto, logger);
         }
@@ -69,9 +70,17 @@ public sealed class InventoryPageClient(HttpClient httpClient, ILogger<Inventory
         }
     }
 
+    /// <summary>Whether an HTTP status is worth retrying and counts as "unavailable" rather than "invalid".</summary>
+    /// <param name="status">The status code returned by the upstream.</param>
+    /// <returns><see langword="true"/> for 5xx, 408 and 429.</returns>
     private static bool IsTransient(HttpStatusCode status) =>
         (int)status >= 500 || status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests;
 
+    /// <summary>Checks the pagination envelope is complete and wraps it with the page logger.</summary>
+    /// <param name="dto">The deserialized body, or <see langword="null"/> for a JSON <c>null</c>.</param>
+    /// <param name="logger">The logger the page uses for its own validation messages.</param>
+    /// <returns>The page.</returns>
+    /// <exception cref="InventoryDataException">A part of the envelope is missing.</exception>
     private static InventoryPage ToPage(InventoryPageDto? dto, ILogger logger)
     {
         if (dto is null || dto.Page is null || dto.PageSize is null || dto.TotalPages is null || dto.TotalRecords is null || dto.Records is null)
@@ -82,6 +91,10 @@ public sealed class InventoryPageClient(HttpClient httpClient, ILogger<Inventory
         return new InventoryPage(dto.Page.Value, dto.PageSize.Value, dto.TotalPages.Value, dto.TotalRecords.Value, dto.Records, logger);
     }
 
+    /// <summary>Builds the exception for a non-success status code and logs it.</summary>
+    /// <param name="status">The status code returned by the upstream.</param>
+    /// <param name="page">The page that was requested.</param>
+    /// <returns>An exception classified as unavailable (transient status) or invalid (anything else).</returns>
     private InventoryDataException FromStatusCode(HttpStatusCode status, int page)
     {
         var failure = IsTransient(status) ? InventoryDataFailure.Unavailable : InventoryDataFailure.InvalidResponse;

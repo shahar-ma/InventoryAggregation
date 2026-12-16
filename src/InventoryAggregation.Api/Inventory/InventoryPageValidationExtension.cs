@@ -1,5 +1,6 @@
 namespace InventoryAggregation.Api.Inventory;
 
+/// <summary>Consistency checks for an <see cref="InventoryPage"/> against what the first page promised.</summary>
 internal static class InventoryPageValidationExtension
 {
     /// <summary>Checks the page envelope, pagination totals, and expected record count for consistency.</summary>

@@ -23,6 +23,7 @@ public class InventoryApiOptionsValidatorTests
             ["cache-negative"] = o => o.CacheDuration = TimeSpan.FromSeconds(-1),
             ["concurrency-high"] = o => o.MaxConcurrentRequests = 17,
             ["concurrency-low"] = o => o.MaxConcurrentRequests = 0,
+            ["failure-retry-delay-negative"] = o => o.FailureRetryDelay = TimeSpan.FromSeconds(-1),
             ["header-empty"] = o => o.ApiKeyHeaderName = "",
             ["header-invalid"] = o => o.ApiKeyHeaderName = "X Api Key",
             ["max-pages-high"] = o => o.MaxPages = 10_001,
@@ -57,10 +58,11 @@ public class InventoryApiOptionsValidatorTests
     }
 
     [Fact]
-    public void Validate_AllowsCachingToBeDisabledWithZero()
+    public void Validate_AllowsCachingAndFailureRetryDelayToBeDisabledWithZero()
     {
         var options = Valid();
         options.CacheDuration = TimeSpan.Zero;
+        options.FailureRetryDelay = TimeSpan.Zero;
 
         Assert.True(_sut.Validate(null, options).Succeeded);
     }
@@ -83,6 +85,7 @@ public class InventoryApiOptionsValidatorTests
     [InlineData("page-attempts-low", "MaxPageAttempts")]
     [InlineData("page-attempts-high", "MaxPageAttempts")]
     [InlineData("cache-negative", "CacheDuration")]
+    [InlineData("failure-retry-delay-negative", "FailureRetryDelay")]
     [InlineData("retries-low", "MaxRetryAttempts")]
     [InlineData("retries-high", "MaxRetryAttempts")]
     [InlineData("retry-delay-zero", "RetryDelay")]

@@ -4,6 +4,7 @@ using InventoryAggregation.Api.Domain;
 using InventoryAggregation.Api.Inventory;
 using InventoryAggregation.Api.Reporting;
 using InventoryAggregation.Tests.Support;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 
@@ -25,7 +26,7 @@ public class InventoryReportServiceTests
     private static (InventoryReportService Service, ReportCache Cache, FakeTimeProvider Clock) Create(FakeSource source)
     {
         var clock = new FakeTimeProvider(TestData.T0);
-        var cache = new ReportCache(Options.Create(new InventoryApiOptions { CacheDuration = TimeSpan.FromMinutes(5) }), clock);
+        var cache = new ReportCache(Options.Create(new InventoryApiOptions { CacheDuration = TimeSpan.FromMinutes(5) }), clock, NullLogger<ReportCache>.Instance);
         return (new InventoryReportService(source, new InventoryAggregator(), cache, clock), cache, clock);
     }
 
@@ -46,7 +47,7 @@ public class InventoryReportServiceTests
         var (service, cache, _) = Create(source);
         using var cacheLifetime = cache;
 
-        var report = await service.GetReportAsync(Ct.Token);
+        var report = await service.GetReportAsync(null, Ct.Token);
 
         Assert.Equal(TestData.T0, report.GeneratedAt);
         Assert.Equal(["Electronics", "Furniture"], report.Categories.Select(c => c.Category));
@@ -68,14 +69,18 @@ public class InventoryReportServiceTests
         var (service, cache, clock) = Create(source);
         using var cacheLifetime = cache;
 
-        var first = await service.GetReportAsync(Ct.Token);
-        var second = await service.GetReportAsync(Ct.Token);
-        clock.Advance(TimeSpan.FromMinutes(6));
-        var third = await service.GetReportAsync(Ct.Token);
+        var first = await service.GetReportAsync(null, Ct.Token);
+        var second = await service.GetReportAsync(null, Ct.Token);
+        Assert.Equal(1, source.Calls);
+        Assert.Equal(first.Statistics, second.Statistics);
+        Assert.Equal(first.Categories.Select(c => c.Category), second.Categories.Select(c => c.Category));
 
-        Assert.Same(first, second);
-        Assert.NotSame(first, third);
+        clock.Advance(TimeSpan.FromMinutes(6));
+        var third = await service.GetReportAsync(null, Ct.Token);
+
         Assert.Equal(2, source.Calls);
+        Assert.Equal(TestData.T0.AddMinutes(6), third.GeneratedAt);
+        Assert.Equal(TestData.T0.AddMinutes(6), third.Statistics.DataFetchedAtUtc);
     }
 
     [Fact]
@@ -85,7 +90,7 @@ public class InventoryReportServiceTests
         var (service, cache, _) = Create(source);
         using var cacheLifetime = cache;
 
-        var ex = await Assert.ThrowsAsync<InventoryDataException>(() => service.GetReportAsync(Ct.Token));
+        var ex = await Assert.ThrowsAsync<InventoryDataException>(() => service.GetReportAsync(null, Ct.Token));
 
         Assert.Equal(InventoryDataFailure.Timeout, ex.Failure);
     }
@@ -97,7 +102,7 @@ public class InventoryReportServiceTests
         var (service, cache, _) = Create(new FakeSource(() => new RetrievedInventory(bad, 0)));
         using var cacheLifetime = cache;
 
-        var report = await service.GetReportAsync(Ct.Token);
+        var report = await service.GetReportAsync(null, Ct.Token);
 
         Assert.Equal(80, report.Statistics.InvalidRecordsExcluded);
         Assert.Equal(50, report.Statistics.Warnings.Count);

@@ -11,6 +11,9 @@ using System.Net.Http.Headers;
 
 namespace InventoryAggregation.Api.Infrastructure;
 
+/// <summary>
+/// Provides dependency injection registration extensions for the Inventory Aggregation service and its upstream HTTP client.
+/// </summary>
 public static class ServiceCollectionExtensions
 {
     private const int MaxResponseBytes = 1_048_576;
@@ -46,13 +49,15 @@ public static class ServiceCollectionExtensions
 
         services.AddOptions<InventoryApiOptions>().Bind(section).ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<InventoryApiOptions>, InventoryApiOptionsValidator>());
+        services.TryAddTransient<ApiKeyHeaderHandler>();
 
         var resilience = section.GetSection(nameof(InventoryApiOptions.Resilience)).Get<InventoryApiResilienceOptions>()
             ?? new InventoryApiResilienceOptions();
 
         var builder = services
             .AddHttpClient<IInventoryPageClient, InventoryPageClient>(ConfigureClient)
-            .ConfigurePrimaryHttpMessageHandler(CreatePrimaryHandler);
+            .ConfigurePrimaryHttpMessageHandler(CreatePrimaryHandler)
+            .AddHttpMessageHandler<ApiKeyHeaderHandler>();
 
         builder.AddStandardResilienceHandler(options => options.ConfigureResilience(resilience));
 
@@ -80,6 +85,7 @@ public static class ServiceCollectionExtensions
         options.Retry.Delay = settings.RetryDelay;
         options.Retry.BackoffType = DelayBackoffType.Exponential;
         options.Retry.UseJitter = settings.UseJitter;
+        options.Retry.ShouldRetryAfterHeader = true;
         options.AttemptTimeout.Timeout = settings.AttemptTimeout;
         options.TotalRequestTimeout.Timeout = settings.TotalTimeout;
         options.CircuitBreaker.FailureRatio = settings.BreakerFailureRatio;
@@ -96,4 +102,15 @@ public static class ServiceCollectionExtensions
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
         AutomaticDecompression = DecompressionMethods.All,
     };
+
+    private sealed class ApiKeyHeaderHandler(IOptionsMonitor<InventoryApiOptions> optionsMonitor) : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var current = optionsMonitor.CurrentValue;
+            request.Headers.Remove(current.ApiKeyHeaderName);
+            request.Headers.TryAddWithoutValidation(current.ApiKeyHeaderName, current.ApiKey);
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
 }
