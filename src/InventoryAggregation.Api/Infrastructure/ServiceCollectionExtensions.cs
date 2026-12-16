@@ -1,10 +1,12 @@
 using InventoryAggregation.Api.Aggregation;
 using InventoryAggregation.Api.Configuration;
+using InventoryAggregation.Api.Endpoints;
 using InventoryAggregation.Api.Inventory;
 using InventoryAggregation.Api.Reporting;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Options;
+using Microsoft.OpenApi;
 using Polly;
 using System.Net;
 using System.Net.Http.Headers;
@@ -62,6 +64,80 @@ public static class ServiceCollectionExtensions
         builder.AddStandardResilienceHandler(options => options.ConfigureResilience(resilience));
 
         return builder;
+    }
+
+    /// <summary>
+    /// Registers Swagger/OpenAPI generation for the Inventory Aggregation API, including Bearer JWT security
+    /// configuration and XML documentation comments from the API assembly.
+    /// </summary>
+    /// <param name="services">The service collection to add Swagger services to.</param>
+    /// <returns>The <see cref="IServiceCollection"/> so calls can be chained.</returns>
+    public static IServiceCollection AddSwagger(this IServiceCollection services)
+    {
+        services.AddSwaggerGen(options =>
+        {
+            options.SwaggerDoc("v1", new OpenApiInfo
+            {
+                Title = "Inventory Aggregation API",
+                Version = "v1",
+                Description = "Aggregates inventory records by category. Requires a Bearer JWT with the inventory.read scope. The API key for the upstream Inventory API is configured server-side."
+            });
+
+            options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+            {
+                Type = SecuritySchemeType.Http,
+                Scheme = "bearer",
+                BearerFormat = "JWT",
+                Description = "Enter a valid Bearer JWT."
+            });
+            options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
+            {
+                [new OpenApiSecuritySchemeReference("Bearer", document)] = []
+            });
+
+            var xmlFile = $"{typeof(InventoryAggregation.Api.ApiMarker).Assembly.GetName().Name}.xml";
+            options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, xmlFile));
+        });
+
+        return services;
+    }
+
+    /// <summary>
+    /// Configures the HTTP request pipeline for the Inventory Aggregation API, including error handling,
+    /// security headers, Swagger UI in development, authentication, rate limiting, authorization, and endpoints.
+    /// </summary>
+    /// <param name="app">The web application whose middleware pipeline is being configured.</param>
+    /// <returns>The <see cref="WebApplication"/> so calls can be chained.</returns>
+    public static WebApplication UseApiMiddleware(this WebApplication app)
+    {
+        // Last-resort net: anything not mapped by the endpoint becomes a ProblemDetails 500, never a raw stack trace.
+        app.UseExceptionHandler();
+        app.UseStatusCodePages();
+
+        if (!app.Environment.IsDevelopment())
+        {
+            app.UseHsts();
+        }
+
+        app.Use(async (context, next) =>
+        {
+            context.Response.Headers.XContentTypeOptions = "nosniff";
+            await next(context);
+        });
+
+        if (app.Environment.IsDevelopment())
+        {
+            app.UseSwagger();
+            app.UseSwaggerUI();
+        }
+
+        app.UseAuthentication();
+        app.UseRateLimiter();
+        app.UseAuthorization();
+
+        app.MapInventoryEndpoints();
+
+        return app;
     }
 
     private static void ConfigureClient(IServiceProvider services, HttpClient client)
