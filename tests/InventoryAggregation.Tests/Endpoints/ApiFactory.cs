@@ -58,6 +58,7 @@ public class ApiFactory : WebApplicationFactory<ApiMarker>
             ["InventoryApi:ApiKey"] = ApiKey,
             ["InventoryApi:CacheDuration"] = "00:00:00",   // no caching between scenarios
             ["InventoryApi:MaxStale"] = "00:00:00",        // validation requires MaxStale = 0 when caching is off (appsettings.json sets 15 min)
+            ["InventoryApi:FailureRetryDelay"] = "00:00:00", // the cache is a singleton shared by every scenario: no failure cooldown carrying over
             ["Authentication:Authority"] = Authority,
             ["Authentication:Audience"] = "inventory-aggregation-api",
             ["Authentication:RequiredScope"] = "inventory.read",

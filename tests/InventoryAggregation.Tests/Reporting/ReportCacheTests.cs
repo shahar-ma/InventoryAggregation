@@ -12,10 +12,13 @@ public class ReportCacheTests
 {
     private static readonly TimeSpan Ttl = TimeSpan.FromMinutes(5);
 
-    private static (ReportCache Cache, FakeTimeProvider Clock) Create(TimeSpan ttl)
+    private static (ReportCache Cache, FakeTimeProvider Clock) Create(TimeSpan ttl, TimeSpan? failureRetryDelay = null)
     {
         var clock = new FakeTimeProvider(TestData.T0);
-        var cache = new ReportCache(Options.Create(new InventoryApiOptions { CacheDuration = ttl }), clock, NullLogger<ReportCache>.Instance);
+        var cache = new ReportCache(
+            Options.Create(new InventoryApiOptions { CacheDuration = ttl, FailureRetryDelay = failureRetryDelay ?? TimeSpan.FromSeconds(30) }),
+            clock,
+            NullLogger<ReportCache>.Instance);
         return (cache, clock);
     }
 
@@ -124,9 +127,9 @@ public class ReportCacheTests
     }
 
     [Fact]
-    public async Task Failures_AreNotCached_AndDoNotLeaveTheGateLocked()
+    public async Task Failures_AreNotRemembered_WhenTheCooldownIsDisabled_AndDoNotLeaveTheGateLocked()
     {
-        var (cache, _) = Create(Ttl);
+        var (cache, _) = Create(Ttl, failureRetryDelay: TimeSpan.Zero);
         using var cacheLifetime = cache;
         var calls = 0;
         Task<SanitizedInventoryBatch> Factory(CancellationToken _) =>
