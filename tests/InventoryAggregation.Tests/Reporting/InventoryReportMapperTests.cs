@@ -1,3 +1,4 @@
+using System.Text.Json;
 using InventoryAggregation.Api.Contracts;
 using InventoryAggregation.Api.Domain;
 
@@ -29,5 +30,27 @@ public class InventoryReportMapperTests
         var response = InventoryReportMapper.ToResponse(report);
 
         Assert.Equal(fetchedAt?.UtcDateTime, response.Summary.DataFetchedAt);
+    }
+
+    [Theory]
+    [InlineData(0)]    // zero offset: the case that used to serialise as "+00:00"
+    [InlineData(2)]
+    [InlineData(-5)]
+    public void ToResponse_SerialisesGeneratedAtAndDataFetchedAt_AsUtcWithAZSuffix(int offsetHours)
+    {
+        var offset = TimeSpan.FromHours(offsetHours);
+        var generatedAt = new DateTimeOffset(2026, 10, 15, 16, 30, 0, TimeSpan.Zero).ToOffset(offset);
+        var fetchedAt = new DateTimeOffset(2026, 10, 15, 12, 0, 0, TimeSpan.Zero).ToOffset(offset);
+        var stats = new ReportStatistics(0, 0, 0, 0, 0, [], DataFetchedAtUtc: fetchedAt);
+
+        var response = InventoryReportMapper.ToResponse(new InventoryReport(generatedAt, [], stats));
+
+        Assert.Equal(DateTimeKind.Utc, response.Summary.GeneratedAt.Kind);
+        Assert.Equal(new DateTime(2026, 10, 15, 16, 30, 0, DateTimeKind.Utc), response.Summary.GeneratedAt);
+
+        var json = JsonSerializer.Serialize(response.Summary, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Contains("\"generatedAt\":\"2026-10-15T16:30:00Z\"", json);
+        Assert.Contains("\"dataFetchedAt\":\"2026-10-15T12:00:00Z\"", json);
+        Assert.DoesNotContain("+00:00", json);
     }
 }

@@ -2,7 +2,7 @@ using InventoryAggregation.Api.Domain;
 
 namespace InventoryAggregation.Api.Inventory;
 
-/// <summary>The complete, de-duplicated dataset as retrieved from upstream (records are still unvalidated).</summary>
+/// <summary>The de-duplicated dataset as retrieved from upstream (records are still unvalidated).</summary>
 /// <param name="Records">The unique records, in page order. Entries may be <see langword="null"/> or incomplete; the sanitizer reports them.</param>
 /// <param name="DuplicatesDiscarded">How many repeated records were dropped during de-duplication.</param>
 /// <param name="ReportedTotalRecords">
@@ -12,4 +12,12 @@ namespace InventoryAggregation.Api.Inventory;
 public sealed record RetrievedInventory(
     IReadOnlyList<RawInventoryRecord?> Records,
     int DuplicatesDiscarded,
-    int? ReportedTotalRecords = null);
+    int? ReportedTotalRecords = null)
+{
+    /// <summary>
+    /// <see langword="false"/> when the number of records received (unique plus discarded duplicates) differs from
+    /// <see cref="ReportedTotalRecords"/>, meaning figures built from <see cref="Records"/> may be missing data.
+    /// Always <see langword="true"/> when the upstream reported no total.
+    /// </summary>
+    public bool IsComplete => ReportedTotalRecords is null || Records.Count + DuplicatesDiscarded == ReportedTotalRecords;
+}

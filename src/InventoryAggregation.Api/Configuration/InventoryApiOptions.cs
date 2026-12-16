@@ -40,9 +40,6 @@ public sealed class InventoryApiOptions
     /// </summary>
     public TimeSpan OverallTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>What to do when the same id arrives with different content. See <see cref="DuplicatePolicy"/>.</summary>
-    public DuplicatePolicy DuplicateHandling { get; set; } = DuplicatePolicy.Fail;
-
     /// <summary>How long a successfully retrieved dataset is served as fresh. <see cref="TimeSpan.Zero"/> disables caching.</summary>
     public TimeSpan CacheDuration { get; set; } = TimeSpan.FromMinutes(5);
 
@@ -53,13 +50,10 @@ public sealed class InventoryApiOptions
     public TimeSpan MaxStale { get; init; } = TimeSpan.Zero;
 
     /// <summary>
-    /// Load the dataset when the application starts and keep it fresh in the background, so no caller pays the cost of a cold
-    /// cache. Has no effect while caching is disabled.
+    /// Cooldown after a failed rebuild during which stale data is served immediately without re-attempting the upstream
+    /// (negative caching). <see cref="TimeSpan.Zero"/> disables the cooldown so every request after expiry retries the upstream.
     /// </summary>
-    public bool WarmUpEnabled { get; set; } = true;
-
-    /// <summary>How often the background service refreshes the dataset. Must be shorter than <see cref="CacheDuration"/>.</summary>
-    public TimeSpan RefreshInterval { get; set; } = TimeSpan.FromMinutes(4);
+    public TimeSpan FailureRetryDelay { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>HTTP-level resilience settings (retry, timeouts, circuit breaker).</summary>
     public InventoryApiResilienceOptions Resilience { get; set; } = new();

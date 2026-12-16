@@ -20,7 +20,11 @@ public sealed record InventoryPage(
     IReadOnlyList<RawInventoryRecord?> Records,
     ILogger PageLogger)
 {
-    /// <summary>Determines whether this response matches the requested page and reports nonnegative totals.</summary>
+    /// <summary>
+    /// Determines whether this response matches the requested page and reports consistent totals. A record count that differs
+    /// from the one the page's position implies is logged as a warning but does not make the page invalid: the page is still
+    /// read so the report can be built from what arrived (see <see cref="RetrievedInventory.IsComplete"/>).
+    /// </summary>
     /// <param name="page">The page number requested from the upstream API.</param>
     /// <param name="message">When invalid, receives a description of the validation failure; otherwise, <see langword="null"/>.</param>
     /// <returns><see langword="true"/> if the response page matches <paramref name="page"/> and its totals are nonnegative; otherwise, <see langword="false"/>.</returns>
@@ -48,7 +52,7 @@ public sealed record InventoryPage(
 
         if (!IsExpectedCount(page, out int expectedCount))
         {
-            PageLogger.LogUnexpectedPageSize(expectedCount, Records.Count);
+            PageLogger.LogUnexpectedPageSize(page, expectedCount, Records.Count);
         }
 
         return true;

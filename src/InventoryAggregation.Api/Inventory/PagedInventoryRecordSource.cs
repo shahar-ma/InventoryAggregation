@@ -6,14 +6,23 @@ using Microsoft.Extensions.Options;
 namespace InventoryAggregation.Api.Inventory;
 
 /// <summary>
-/// Walks every page of the upstream API and proves the result is complete and internally consistent before handing it on.
+/// Walks every page of the upstream API and returns what it received, failing only when the read itself cannot be trusted.
 /// Knows about pagination, not about HTTP (that is <see cref="IInventoryPageClient"/>) and not about aggregation.
 /// </summary>
 /// <remarks>
-/// Checks, per page: the echoed page number, the page size, totalPages versus totalRecords, that the totals do not drift
-/// between pages, and that the page holds exactly the number of records its position implies. Because the expected counts of
-/// all pages sum to totalRecords, a dataset that passes every page check is complete. A page that fails is re-fetched
-/// a bounded number of times (a short or empty 200 is often transient) and then fails the whole retrieval.
+/// <para>
+/// <b>Fails the read</b> (after the bounded re-fetches in <see cref="InventoryApiOptions.MaxPageAttempts"/>): a page that
+/// echoes the wrong page number, reports a negative total, an invalid page size, a <c>totalPages</c> that does not match
+/// <c>totalRecords</c>, or totals that drift between pages; conflicting duplicate ids (unless
+/// <see cref="InventoryApiOptions.AllowLenientDuplicates"/>); more pages than <see cref="InventoryApiOptions.MaxPages"/>;
+/// and any transport, timeout or unreadable-body failure from the client.
+/// </para>
+/// <para>
+/// <b>Reports but does not fail</b>: a page holding fewer or more records than its position implies. Every page is still read so
+/// the statistics (including invalid-record counts) reflect everything the upstream returned. The mismatch is logged as a
+/// warning, and <see cref="RetrievedInventory.IsComplete"/> turns <see langword="false"/> so callers can see that figures may be
+/// missing data.
+/// </para>
 /// The whole walk is bounded by <see cref="InventoryApiOptions.OverallTimeout"/>.
 /// </remarks>
 /// <param name="client">Fetches one page from the upstream.</param>
@@ -32,8 +41,8 @@ public sealed class PagedInventoryRecordSource(
 
     /// <summary>Fetches every page and returns the de-duplicated dataset.</summary>
     /// <param name="cancellationToken">Cancels page retrieval.</param>
-    /// <returns>The complete raw dataset and the number of identical duplicates discarded.</returns>
-    /// <exception cref="InventoryDataException">The upstream response is incomplete, inconsistent, exceeds configured limits, or the overall deadline passes.</exception>
+    /// <returns>The raw dataset (de-duplicated), the number of identical duplicates discarded, and the total the upstream reported.</returns>
+    /// <exception cref="InventoryDataException">The upstream response is inconsistent or unreadable, exceeds configured limits, or the overall deadline passes.</exception>
     public async Task<RetrievedInventory> GetAllAsync(CancellationToken cancellationToken)
     {
         var settings = options.Value;
@@ -69,7 +78,10 @@ public sealed class PagedInventoryRecordSource(
                     pages[page - 1] = await FetchPageAsync(page, expectation.PageSize, expectation, settings.MaxPageAttempts, token);
                 });
 
-            var retrieved = Deduplicate([.. pages.SelectMany(static p => p.Records)], settings.AllowLenientDuplicates);
+            var retrieved = Deduplicate([.. pages.SelectMany(static p => p.Records)], settings.AllowLenientDuplicates) with
+            {
+                ReportedTotalRecords = first.TotalRecords,
+            };
             logger.LogRetrievedRecords(retrieved.Records.Count, pages.Length, retrieved.DuplicatesDiscarded);
             return retrieved;
         }
@@ -90,7 +102,7 @@ public sealed class PagedInventoryRecordSource(
     /// <param name="records">Every record received, in page order.</param>
     /// <param name="allowLenientDuplicates">What to do with conflicting duplicates.</param>
     /// <returns>The unique records and the number of duplicates dropped.</returns>
-    /// <exception cref="InventoryDataException">Conflicting duplicates were found and <paramref name="allowLenientDuplicates"/> is <c>true</c>"/>.</exception>
+    /// <exception cref="InventoryDataException">Conflicting duplicates were found and <paramref name="allowLenientDuplicates"/> is <c>false</c>.</exception>
     private static RetrievedInventory Deduplicate(List<RawInventoryRecord?> records, bool allowLenientDuplicates)
     {
         var byId = new Dictionary<long, RawInventoryRecord>();

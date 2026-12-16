@@ -18,7 +18,7 @@ public static class InventoryReportMapper
 
         var stats = report.Statistics;
         var summary = new InventorySummaryResponse(
-            GeneratedAt: report.GeneratedAt,
+            GeneratedAt: report.GeneratedAt.UtcDateTime,
             RecordsRetrieved: stats.RecordsRetrieved,
             DuplicatesDiscarded: stats.DuplicatesDiscarded,
             InvalidRecordsExcluded: stats.InvalidRecordsExcluded,
@@ -26,7 +26,8 @@ public static class InventoryReportMapper
             AvailableRecords: stats.AvailableRecords,
             Warnings: stats.Warnings,
             IsStale: stats.IsStale,
-            DataFetchedAt: stats.DataFetchedAtUtc?.UtcDateTime);
+            DataFetchedAt: stats.DataFetchedAtUtc?.UtcDateTime,
+            IsComplete: stats.IsComplete);
 
         return new InventoryReportResponse(categories, summary);
     }

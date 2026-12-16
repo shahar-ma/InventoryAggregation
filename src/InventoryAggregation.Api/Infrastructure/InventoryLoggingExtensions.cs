@@ -4,7 +4,7 @@ namespace InventoryAggregation.Api.Infrastructure;
 
 /// <summary>
 /// High-performance (source-free <see cref="LoggerMessage"/>) log methods for the service. Event ids are unique per message:
-/// 1001-1009 upstream calls and page validation, 1010-1019 dataset cache and refresh, 1020-1029 request security.
+/// 1001-1010 upstream calls and page validation, 1010-1019 dataset cache and refresh, 1020-1029 request security.
 /// </summary>
 internal static class InventoryLoggingExtensions
 {
@@ -47,26 +47,26 @@ internal static class InventoryLoggingExtensions
     private static readonly Action<ILogger, InventoryDataFailure, DateTimeOffset, Exception?> LogGetOrCreateReportFailureDelegate =
         LoggerMessage.Define<InventoryDataFailure, DateTimeOffset>(
         logLevel: LogLevel.Warning,
-        eventId: new EventId(1012, nameof(LogGetOrCreateReportFailure)),
+        eventId: new EventId(1007, nameof(LogGetOrCreateReportFailure)),
         formatString: "Upstream refresh failed ({Failure}); serving stale inventory batch fetched at {FetchedAtUtc}.");
 
     private static readonly Action<ILogger, int, int, int, string, Exception?> LogPageFailedValidationDelegate =
         LoggerMessage.Define<int, int, int, string>(
         logLevel: LogLevel.Information,
-        eventId: new EventId(1014, nameof(LogPageFailedValidation)),
+        eventId: new EventId(1008, nameof(LogPageFailedValidation)),
         formatString: "Page {Page} failed validation (attempt {Attempt} of {MaxAttempts}): {Problem}");
 
     private static readonly Action<ILogger, int, int, int, Exception?> LogRetrievedRecordsDelegate =
         LoggerMessage.Define<int, int, int>(
         logLevel: LogLevel.Information,
-        eventId: new EventId(1015, nameof(LogRetrievedRecords)),
+        eventId: new EventId(1009, nameof(LogRetrievedRecords)),
         formatString: "Retrieved {RecordCount} records from {PageCount} page(s); {Duplicates} duplicate(s) discarded.");
 
-    private static readonly Action<ILogger, int, int, Exception?> LogUnexpectedPageSizeDelegate =
-        LoggerMessage.Define<int, int> (
-        logLevel: LogLevel.Information,
-        eventId: new EventId(1017, nameof(LogUnexpectedPageSize)),
-        formatString: "expected {ExpectedCount} records but received {Count}");
+    private static readonly Action<ILogger, int, int, int, Exception?> LogUnexpectedPageSizeDelegate =
+        LoggerMessage.Define<int, int, int>(
+        logLevel: LogLevel.Warning,
+        eventId: new EventId(1010, nameof(LogUnexpectedPageSize)),
+        formatString: "Page {Page}: expected {ExpectedCount} records but received {ActualCount}; continuing with the records received, so the report may be incomplete.");
 
     /// <summary>Logs that an upstream call was cancelled by a timeout rather than by the caller.</summary>
     /// <param name="logger">The logger to write to.</param>
@@ -140,11 +140,12 @@ internal static class InventoryLoggingExtensions
     internal static void LogRetrievedRecords(this ILogger logger, int count, int length, int duplicates, Exception? exception = null)
         => LogRetrievedRecordsDelegate(logger, count, length, duplicates, exception);
 
-    /// <summary>Logs that a page held a different number of records than its position implies.</summary>
+    /// <summary>Logs a warning that a page held a different number of records than its position implies.</summary>
     /// <param name="logger">The logger to write to.</param>
+    /// <param name="page">The page that held an unexpected number of records.</param>
     /// <param name="expectedCount">The number of records the page should hold.</param>
     /// <param name="actualCount">The number of records it actually held.</param>
     /// <param name="exception">An optional related exception.</param>
-    internal static void LogUnexpectedPageSize(this ILogger logger, int expectedCount, int actualCount, Exception? exception = null)
-        => LogUnexpectedPageSizeDelegate(logger, expectedCount, actualCount, exception);
+    internal static void LogUnexpectedPageSize(this ILogger logger, int page, int expectedCount, int actualCount, Exception? exception = null)
+        => LogUnexpectedPageSizeDelegate(logger, page, expectedCount, actualCount, exception);
 }

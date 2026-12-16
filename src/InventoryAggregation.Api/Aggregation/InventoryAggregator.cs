@@ -1,5 +1,4 @@
 using InventoryAggregation.Api.Domain;
-using System.Text.RegularExpressions;
 
 namespace InventoryAggregation.Api.Aggregation;
 

@@ -39,7 +39,8 @@ public sealed class InventoryReportService(
             Warnings: batch.Warnings,
             IsStale: lookup.IsStale,
             DataFetchedAtUtc: batch.FetchedAtUtc,
-            Query: query);
+            Query: query,
+            IsComplete: batch.IsComplete);
 
         return new InventoryReport(clock.GetUtcNow(), aggregation.Categories, statistics);
     }
@@ -49,12 +50,24 @@ public sealed class InventoryReportService(
         var retrieved = await source.GetAllAsync(cancellationToken);
         var sanitized = RecordSanitizer.Sanitize(retrieved.Records);
 
+        // Surface an incomplete dataset first so it survives the warning cap and is visible to the caller, not only in the logs.
+        List<string> warnings = [];
+        if (!retrieved.IsComplete)
+        {
+            warnings.Add(
+                $"Incomplete dataset: the upstream reported {retrieved.ReportedTotalRecords} records but " +
+                $"{retrieved.Records.Count + retrieved.DuplicatesDiscarded} were received; figures reflect only the records received.");
+        }
+
+        warnings.AddRange(sanitized.Problems.Take(MaxWarnings));
+
         return new SanitizedInventoryBatch(
             Records: sanitized.Records,
             RecordsRetrieved: retrieved.Records.Count,
             DuplicatesDiscarded: retrieved.DuplicatesDiscarded,
             InvalidRecordsExcluded: sanitized.Problems.Count,
-            Warnings: [.. sanitized.Problems.Take(MaxWarnings)],
-            FetchedAtUtc: clock.GetUtcNow());
+            Warnings: warnings,
+            FetchedAtUtc: clock.GetUtcNow(),
+            IsComplete: retrieved.IsComplete);
     }
 }

@@ -205,4 +205,185 @@ public class ReportCacheTests
             _ => throw new InventoryDataException(InventoryDataFailure.Unavailable, "Upstream down"),
             TestContext.Current.CancellationToken));
     }
+
+    [Fact]
+    public async Task GetOrCreateAsync_WithinFailureRetryDelay_ServesStaleWithoutCallingFactory_UntilCooldownElapses()
+    {
+        var clock = new FakeTimeProvider(TestData.T0);
+        var options = Options.Create(new InventoryApiOptions
+        {
+            BaseUrl = "https://example.test",
+            ApiKey = "test-key",
+            CacheDuration = TimeSpan.FromMinutes(5),
+            MaxStale = TimeSpan.FromMinutes(10),
+            FailureRetryDelay = TimeSpan.FromSeconds(30),
+        });
+
+        using var cache = new ReportCache(options, clock, NullLogger<ReportCache>.Instance);
+        var initialBatch = Batch(0);
+        var recoveredBatch = Batch(8);
+        var calls = 0;
+
+        var first = await cache.GetOrCreateAsync(_ =>
+        {
+            calls++;
+            return Task.FromResult(initialBatch);
+        }, Ct.Token);
+        Assert.False(first.IsStale);
+
+        clock.Advance(TimeSpan.FromMinutes(7));
+
+        Task<SanitizedInventoryBatch> FailingFactory(CancellationToken _)
+        {
+            calls++;
+            throw new InventoryDataException(InventoryDataFailure.Unavailable, "Upstream down");
+        }
+
+        var failed = await cache.GetOrCreateAsync(FailingFactory, Ct.Token);
+        Assert.True(failed.IsStale);
+        Assert.Same(initialBatch, failed.Batch);
+        Assert.Equal(2, calls);
+
+        // During the 30s cooldown, stale data is served without invoking the factory again.
+        clock.Advance(TimeSpan.FromSeconds(29));
+        var cooledDown = await cache.GetOrCreateAsync(FailingFactory, Ct.Token);
+        Assert.True(cooledDown.IsStale);
+        Assert.Same(initialBatch, cooledDown.Batch);
+        Assert.Equal(2, calls);
+
+        // Once the cooldown elapses, the next request retries the factory and clears the stale state on success.
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var recovered = await cache.GetOrCreateAsync(_ =>
+        {
+            calls++;
+            return Task.FromResult(recoveredBatch);
+        }, Ct.Token);
+        Assert.False(recovered.IsStale);
+        Assert.Same(recoveredBatch, recovered.Batch);
+        Assert.Equal(3, calls);
+    }
+
+    [Fact]
+    public async Task GetOrCreateAsync_ConcurrentCallersWaitingOnFailedRefresh_ShareCooldownAndDoNotRetryFactory()
+    {
+        var clock = new FakeTimeProvider(TestData.T0);
+        var options = Options.Create(new InventoryApiOptions
+        {
+            BaseUrl = "https://example.test",
+            ApiKey = "test-key",
+            CacheDuration = TimeSpan.FromMinutes(5),
+            MaxStale = TimeSpan.FromMinutes(10),
+            FailureRetryDelay = TimeSpan.FromSeconds(30),
+        });
+
+        using var cache = new ReportCache(options, clock, NullLogger<ReportCache>.Instance);
+        var initialBatch = Batch(0);
+        await cache.GetOrCreateAsync(_ => Task.FromResult(initialBatch), Ct.Token);
+
+        clock.Advance(TimeSpan.FromMinutes(7));
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+
+        async Task<SanitizedInventoryBatch> FailingSlowFactory(CancellationToken token)
+        {
+            Interlocked.Increment(ref calls);
+            started.TrySetResult();
+            await failGate.Task.WaitAsync(token);
+            throw new InventoryDataException(InventoryDataFailure.Timeout, "Upstream timed out");
+        }
+
+        var leader = cache.GetOrCreateAsync(FailingSlowFactory, Ct.Token);
+        await started.Task;
+        var follower = cache.GetOrCreateAsync(FailingSlowFactory, Ct.Token);
+
+        failGate.SetResult();
+        var results = await Task.WhenAll(leader, follower);
+
+        Assert.Equal(1, calls);
+        Assert.All(results, r =>
+        {
+            Assert.True(r.IsStale);
+            Assert.Same(initialBatch, r.Batch);
+        });
+    }
+
+    [Fact]
+    public async Task GetOrCreateAsync_WhenFailureRetryDelayIsZero_RetriesFactoryOnEveryExpiredRequest()
+    {
+        var clock = new FakeTimeProvider(TestData.T0);
+        var options = Options.Create(new InventoryApiOptions
+        {
+            BaseUrl = "https://example.test",
+            ApiKey = "test-key",
+            CacheDuration = TimeSpan.FromMinutes(5),
+            MaxStale = TimeSpan.FromMinutes(10),
+            FailureRetryDelay = TimeSpan.Zero,
+        });
+
+        using var cache = new ReportCache(options, clock, NullLogger<ReportCache>.Instance);
+        var initialBatch = Batch(0);
+        await cache.GetOrCreateAsync(_ => Task.FromResult(initialBatch), Ct.Token);
+
+        clock.Advance(TimeSpan.FromMinutes(7));
+
+        var calls = 0;
+        Task<SanitizedInventoryBatch> FailingFactory(CancellationToken _)
+        {
+            calls++;
+            throw new InventoryDataException(InventoryDataFailure.Unavailable, "Upstream down");
+        }
+
+        var firstFallback = await cache.GetOrCreateAsync(FailingFactory, Ct.Token);
+        var secondFallback = await cache.GetOrCreateAsync(FailingFactory, Ct.Token);
+
+        Assert.True(firstFallback.IsStale);
+        Assert.True(secondFallback.IsStale);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task GetOrCreateAsync_WhenMaxStaleExpiresDuringFailureCooldown_PropagatesException()
+    {
+        var clock = new FakeTimeProvider(TestData.T0);
+        var options = Options.Create(new InventoryApiOptions
+        {
+            BaseUrl = "https://example.test",
+            ApiKey = "test-key",
+            CacheDuration = TimeSpan.FromMinutes(5),
+            MaxStale = TimeSpan.FromMinutes(10),
+            FailureRetryDelay = TimeSpan.FromMinutes(2),
+        });
+
+        using var cache = new ReportCache(options, clock, NullLogger<ReportCache>.Instance);
+        await cache.GetOrCreateAsync(_ => Task.FromResult(Batch(0)), Ct.Token);
+
+        // 9m past CacheDuration (within MaxStale of 10m); failure sets RetryAfterUtc to +11m past expiry.
+        clock.Advance(TimeSpan.FromMinutes(14));
+        var fallback = await cache.GetOrCreateAsync(
+            _ => throw new InventoryDataException(InventoryDataFailure.Unavailable, "Upstream down"),
+            Ct.Token);
+        Assert.True(fallback.IsStale);
+
+        // Advance past MaxStale (+10m10s past expiry) while RetryAfterUtc (+11m) is still in the future.
+        clock.Advance(TimeSpan.FromSeconds(70));
+        await Assert.ThrowsAsync<InventoryDataException>(() => cache.GetOrCreateAsync(
+            _ => throw new InventoryDataException(InventoryDataFailure.Unavailable, "Upstream down"),
+            Ct.Token));
+    }
+
+    [Fact]
+    public async Task GetOrCreateAsync_WhenMaxStaleIsZeroAndRefreshFailsAfterExpiry_PropagatesException()
+    {
+        var (cache, clock) = Create(Ttl);
+        using var cacheLifetime = cache;
+
+        await cache.GetOrCreateAsync(_ => Task.FromResult(Batch(0)), Ct.Token);
+        clock.Advance(Ttl);
+
+        await Assert.ThrowsAsync<InventoryDataException>(() => cache.GetOrCreateAsync(
+            _ => throw new InventoryDataException(InventoryDataFailure.Unavailable, "Upstream down"),
+            Ct.Token));
+    }
 }

@@ -130,6 +130,9 @@ public class InventoryEndpointTests(ApiFactory factory) : IClassFixture<ApiFacto
         Assert.Equal(1, summary.GetProperty("zeroQuantityRecordsExcluded").GetInt32());
         Assert.Equal(2, summary.GetProperty("availableRecords").GetInt32());
         Assert.Equal(1, summary.GetProperty("warnings").GetArrayLength());
+        Assert.EndsWith("Z", summary.GetProperty("generatedAt").GetString());
+        Assert.EndsWith("Z", summary.GetProperty("dataFetchedAt").GetString());
+        Assert.True(summary.GetProperty("isComplete").GetBoolean());
     }
 
     [Fact]

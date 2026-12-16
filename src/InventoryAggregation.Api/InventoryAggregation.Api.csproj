@@ -12,11 +12,13 @@
 		<!-- Enforce code-style rules (IDExxxx) during dotnet build, not just in the IDE -->
 		<EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
 
-		<!-- Turn analyzer warnings into build errors so issues aren't ignored -->
-		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 		<NoWarn>$(NoWarn);1591</NoWarn>
 	</PropertyGroup>
+	<PropertyGroup Condition="'$(Configuration)' == 'Release' or '$(CI)' == 'true'">
+		<!-- Turn analyzer warnings into build errors so issues aren't ignored -->
+		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+	</PropertyGroup>	
 	<ItemGroup>
 		<InternalsVisibleTo Include="InventoryAggregation.Tests" />
 	</ItemGroup>	
