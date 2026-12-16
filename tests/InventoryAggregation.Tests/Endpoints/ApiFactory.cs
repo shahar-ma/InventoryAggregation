@@ -57,6 +57,7 @@ public class ApiFactory : WebApplicationFactory<ApiMarker>
             ["InventoryApi:BaseUrl"] = "https://inventory.test/",
             ["InventoryApi:ApiKey"] = ApiKey,
             ["InventoryApi:CacheDuration"] = "00:00:00",   // no caching between scenarios
+            ["InventoryApi:MaxStale"] = "00:00:00",        // validation requires MaxStale = 0 when caching is off (appsettings.json sets 15 min)
             ["Authentication:Authority"] = Authority,
             ["Authentication:Audience"] = "inventory-aggregation-api",
             ["Authentication:RequiredScope"] = "inventory.read",

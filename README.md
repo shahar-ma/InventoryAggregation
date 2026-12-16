@@ -1,6 +1,6 @@
 # Inventory Aggregation Service
 
-A small .NET 10 minimal-API service. It reads every inventory record from the (paginated, not perfectly well-behaved)
+A small .NET 11 minimal-API service. It reads every inventory record from the (paginated, not perfectly well-behaved)
 Inventory API, aggregates them by category, and exposes the result through one `GET` endpoint of its own.
 
 The aggregation is simple. The effort went into **getting a complete and correct dataset** out of the upstream API and
@@ -10,9 +10,9 @@ problems (invalid records, short pages) are counted and reported in the response
 
 ## Prerequisites
 
-* .NET 10 SDK (`10.0.100` or newer). `global.json` sets `rollForward` to `latestMajor` (so a newer SDK such as .NET 11
-  also works, provided the **.NET 10 runtime** is installed alongside it) and opts `dotnet test` into the
-  **Microsoft Testing Platform** runner that xunit.v3 4.x requires.
+* .NET 11 SDK (`11.0.100` or newer within 11.0.x), pinned in `global.json` (`rollForward: latestFeature`). `global.json` also
+  opts `dotnet test` into the **Microsoft Testing Platform** runner that xunit.v3 4.x requires. The projects target `net11.0`,
+  so no other runtime needs to be installed.
 * The Inventory API base URL and API key from your assignment email.
 
 ## Configure
@@ -44,7 +44,7 @@ The ones that change behaviour you can observe:
 | `InventoryApi:` setting | Default | Effect |
 |---|---|---|
 | `CacheDuration` | `00:05:00` | How long a retrieved dataset is served as fresh. `00:00:00` disables caching. |
-| `MaxStale` | `00:00:00` (`00:15:00` in `appsettings.json`) | After a failed rebuild, the last good dataset may be served for this long past `CacheDuration`; the response then has `summary.isStale = true`. Zero = a failed rebuild fails the request. |
+| `MaxStale` | `00:00:00` (`00:15:00` in `appsettings.json`) | After a failed rebuild, the last good dataset may be served for this long past `CacheDuration`; the response then has `summary.isStale = true`. Zero = a failed rebuild fails the request. Must be zero when `CacheDuration` is zero (checked at startup): with caching off there is never a previous dataset to serve. |
 | `FailureRetryDelay` | `00:00:30` | Cooldown after a failed rebuild during which stale data is served immediately without re-attempting the upstream (negative caching). Zero disables the cooldown. |
 | `OverallTimeout` | `00:00:30` | Hard deadline for retrieving every page including retries; exceeding it is a `504`. |
 | `AllowLenientDuplicates` | `false` | When `true`, conflicting records with the same id are resolved by keeping the newest `lastUpdated` instead of failing (`502`). |
@@ -222,9 +222,9 @@ HTTP GET --> Auth + RateLimiter + AuthZ --> InventoryEndpoints --> IInventoryRep
 
 ## Known limitations / what I would do next
 
-* **Packages:** versions in `Directory.Packages.props` were the newest I could confirm when authoring (xunit.v3 **4.0.3** - the 4.0.x
-  line; set `4.0.0` there if you need that exact patch); run `dotnet package list --outdated` to pick up anything newer, and
-  bump the xunit.v3 / Testing Platform / CodeCoverage packages **together**.
+* **Packages:** all versions live in `Directory.Packages.props` (central package management) and target the .NET 11 line
+  (xunit.v3 **4.0.4**). Run `dotnet package list --outdated` to check for newer releases, and bump the xunit.v3 / Testing
+  Platform / CodeCoverage packages **together**.
 * Retries use exponential backoff with jitter and honour a `Retry-After` header when the upstream sends one.
 * Resilience settings are read once at startup (changing them needs a restart); other settings use `IOptions`.
 * The dataset cache is in-process and single-entry; with several instances each would walk the upstream. A distributed cache
@@ -233,9 +233,7 @@ HTTP GET --> Auth + RateLimiter + AuthZ --> InventoryEndpoints --> IInventoryRep
   time `FailureRetryDelay` elapses) still waits up to `OverallTimeout` before falling back to the stale dataset, though requests
   during the `FailureRetryDelay` cooldown receive the stale dataset immediately. Serving stale data immediately and refreshing in
   the background would remove even the periodic probe wait.
-* `WarmUpEnabled`, `RefreshInterval` and `DuplicateHandling` exist in `InventoryApiOptions` and are validated, but **nothing uses
-  them yet** (no background refresh service; duplicate handling is controlled by `AllowLenientDuplicates`). The cache is
-  filled by the first request.
+* No background warm-up; the first request fills the cache.
 * HTTPS redirection is not enabled in the app pipeline (HSTS is enabled outside Development; terminate TLS at the reverse proxy or configure HTTPS endpoints in production).
 * Replace the placeholder `Authentication:Authority` in `appsettings.json` with your Identity Provider's URL before deploying.
 * No health endpoint; no OpenTelemetry beyond what the resilience/HTTP libraries emit by default.
@@ -246,4 +244,8 @@ HTTP GET --> Auth + RateLimiter + AuthZ --> InventoryEndpoints --> IInventoryRep
 * A `lastUpdated` without a UTC offset is outside the documented contract; `System.Text.Json` behaviour applies.
 * Coverage is gated at 100% line/branch for the production assembly via `scripts/coverage.ps1`; compiler-generated async state
   machine branches can occasionally make the branch figure differ slightly between tool versions - the script prints exactly what is uncovered.
-* **Worst-case latency:** Each page allows up to `MaxPageAttempts` (default 3) content attempts, each bounded by `Resilience:TotalTimeout` (default 60s), across `MaxConcurrentRequests` (default 4). A persistently slow upstream can therefore take several minutes before failing; an overall operation deadline (`CancellationTokenSource` timeout around `GetAllAsync`) would bound total wall-clock time if stricter SLAs are needed.
+* **Latency bound:** retrieving the dataset is capped by `OverallTimeout` (default 30 s), which covers every page, HTTP retry and
+  page re-fetch together; exceeding it returns `504`. Without that cap the worst case would be roughly
+  pages × `MaxPageAttempts` × HTTP attempts × attempt timeout. One gap remains: when the upstream is down and there is no stale
+  dataset to fall back to (for example, right after startup), callers queue behind the cache gate and each makes its own rebuild
+  attempt, so the Nth queued caller can wait up to N × `OverallTimeout`.

@@ -1,4 +1,5 @@
 using InventoryAggregation.Api.Configuration;
+using Microsoft.Extensions.Options;
 using System.Diagnostics.CodeAnalysis;
 
 namespace InventoryAggregation.Tests.Configuration;
@@ -113,6 +114,57 @@ public class InventoryApiOptionsValidatorTests
     {
         var options = Valid();
         Assert.Throws<ArgumentOutOfRangeException>(() => Apply("Invalid", options));
+    }
+
+    [Fact]
+    public void Validate_RejectsServingStaleData_WhenCachingIsDisabled()
+    {
+        var options = new InventoryApiOptions
+        {
+            BaseUrl = "https://inventory.example.com/",
+            ApiKey = "secret",
+            CacheDuration = TimeSpan.Zero,
+            MaxStale = TimeSpan.FromMinutes(15),
+        };
+
+        var result = _sut.Validate(null, options);
+
+        Assert.True(result.Failed);
+        Assert.Contains(result.Failures, failure => failure.Contains("MaxStale requires a positive CacheDuration"));
+    }
+
+    [Fact]
+    public void Validate_RejectsANegativeMaxStale_WithoutAlsoReportingTheCachingRelationship()
+    {
+        var options = new InventoryApiOptions
+        {
+            BaseUrl = "https://inventory.example.com/",
+            ApiKey = "secret",
+            CacheDuration = TimeSpan.Zero,
+            MaxStale = TimeSpan.FromMinutes(-1),
+        };
+
+        ValidateOptionsResult result = _sut.Validate(null, options);
+
+        var failure = Assert.Single(result.Failures!);
+        Assert.Contains("MaxStale must not be negative", failure);
+    }
+
+    [Theory]
+    [InlineData("00:05:00", "00:15:00")]   // stale window on top of a positive cache duration
+    [InlineData("00:05:00", "00:00:00")]   // stale serving off
+    [InlineData("00:00:00", "00:00:00")]   // caching off entirely
+    public void Validate_AcceptsConsistentCacheAndStaleSettings(string cacheDuration, string maxStale)
+    {
+        var options = new InventoryApiOptions
+        {
+            BaseUrl = "https://inventory.example.com/",
+            ApiKey = "secret",
+            CacheDuration = TimeSpan.Parse(cacheDuration, System.Globalization.CultureInfo.InvariantCulture),
+            MaxStale = TimeSpan.Parse(maxStale, System.Globalization.CultureInfo.InvariantCulture),
+        };
+
+        Assert.True(_sut.Validate(null, options).Succeeded);
     }
 
     [Fact]

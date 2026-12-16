@@ -60,6 +60,10 @@ public sealed class InventoryApiOptionsValidator : IValidateOptions<InventoryApi
 
         Require(options.CacheDuration >= TimeSpan.Zero, $"{Prefix}:CacheDuration must not be negative.", failures);
         Require(options.MaxStale >= TimeSpan.Zero, $"{Prefix}:MaxStale must not be negative.", failures);
+        Require(
+            options.MaxStale <= TimeSpan.Zero || options.CacheDuration > TimeSpan.Zero,
+            $"{Prefix}:MaxStale requires a positive CacheDuration: with caching disabled there is never a previous dataset to serve as stale.",
+            failures);
         Require(options.FailureRetryDelay >= TimeSpan.Zero, $"{Prefix}:FailureRetryDelay must not be negative.", failures);
     }
 
