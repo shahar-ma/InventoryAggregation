@@ -1,5 +1,3 @@
-using static InventoryAggregation.Api.Inventory.PagedInventoryRecordSource;
-
 namespace InventoryAggregation.Api.Inventory;
 
 /// <summary>Consistency checks for an <see cref="InventoryPage"/> against what the first page promised.</summary>

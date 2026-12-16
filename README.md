@@ -246,3 +246,4 @@ HTTP GET --> Auth + RateLimiter + AuthZ --> InventoryEndpoints --> IInventoryRep
 * A `lastUpdated` without a UTC offset is outside the documented contract; `System.Text.Json` behaviour applies.
 * Coverage is gated at 100% line/branch for the production assembly via `scripts/coverage.ps1`; compiler-generated async state
   machine branches can occasionally make the branch figure differ slightly between tool versions - the script prints exactly what is uncovered.
+* **Worst-case latency:** Each page allows up to `MaxPageAttempts` (default 3) content attempts, each bounded by `Resilience:TotalTimeout` (default 60s), across `MaxConcurrentRequests` (default 4). A persistently slow upstream can therefore take several minutes before failing; an overall operation deadline (`CancellationTokenSource` timeout around `GetAllAsync`) would bound total wall-clock time if stricter SLAs are needed.
