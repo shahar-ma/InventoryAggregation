@@ -45,7 +45,7 @@ The ones that change behaviour you can observe:
 |---|---|---|
 | `CacheDuration` | `00:05:00` | How long a retrieved dataset is served as fresh. `00:00:00` disables caching. |
 | `MaxStale` | `00:00:00` (`00:15:00` in `appsettings.json`) | After a failed rebuild, the last good dataset may be served for this long past `CacheDuration`; the response then has `summary.isStale = true`. Zero = a failed rebuild fails the request. Must be zero when `CacheDuration` is zero (checked at startup): with caching off there is never a previous dataset to serve. |
-| `FailureRetryDelay` | `00:00:30` | Cooldown after a failed rebuild during which stale data is served immediately without re-attempting the upstream (negative caching). Zero disables the cooldown. |
+| `FailureRetryDelay` | `00:00:30` | Cooldown after a failed rebuild (negative caching). During it, requests do not re-attempt the upstream: they get the stale dataset when `MaxStale` allows, otherwise they fail immediately with the same status as the original failure (`502`/`503`/`504`). Zero disables the cooldown. A recovered upstream may therefore go unnoticed for up to this long. |
 | `OverallTimeout` | `00:00:30` | Hard deadline for retrieving every page including retries; exceeding it is a `504`. |
 | `AllowLenientDuplicates` | `false` | When `true`, conflicting records with the same id are resolved by keeping the newest `lastUpdated` instead of failing (`502`). |
 | `MaxPageAttempts` | `3` | Re-fetches of a page whose *envelope* fails validation (not used for a wrong record count; see below). |
@@ -175,9 +175,10 @@ HTTP GET --> Auth + RateLimiter + AuthZ --> InventoryEndpoints --> IInventoryRep
   It depends only on `IInventoryPageClient`, so it is tested with an in-memory fake.
 * **`RecordSanitizer` + `InventoryAggregator`** - pure functions over plain objects; they have no idea HTTP exists.
 * **`ReportCache`** - the dataset is static, so the sanitized dataset (not the finished report) is cached, default 5 min, with
-  single-flight rebuilds: concurrent callers share one upstream walk, and failures without a stale fallback are never cached.
-  Query filters and sorting are applied per request on top of the cached dataset. With `MaxStale` set, the last good dataset is
-  served if a rebuild fails, and `FailureRetryDelay` avoids hammering a failing upstream on subsequent requests during the outage.
+  single-flight rebuilds: concurrent callers share one upstream walk. A failed rebuild starts a `FailureRetryDelay` cooldown:
+  callers get the last good dataset (when `MaxStale` allows) or fail fast with the same failure kind, instead of each retrying a
+  failing upstream; requests queued behind a failing rebuild fail fast too. Cancellation is not a failure and starts no cooldown.
+  Query filters and sorting are applied per request on top of the cached dataset.
 * **Split rationale:** each seam is one reason to change - transport (client), pagination/integrity (source), business rules
   (sanitizer/aggregator), orchestration/caching (service), wire contract (`Contracts`, separate from the domain model).
 
@@ -246,6 +247,7 @@ HTTP GET --> Auth + RateLimiter + AuthZ --> InventoryEndpoints --> IInventoryRep
   machine branches can occasionally make the branch figure differ slightly between tool versions - the script prints exactly what is uncovered.
 * **Latency bound:** retrieving the dataset is capped by `OverallTimeout` (default 30 s), which covers every page, HTTP retry and
   page re-fetch together; exceeding it returns `504`. Without that cap the worst case would be roughly
-  pages × `MaxPageAttempts` × HTTP attempts × attempt timeout. One gap remains: when the upstream is down and there is no stale
-  dataset to fall back to (for example, right after startup), callers queue behind the cache gate and each makes its own rebuild
-  attempt, so the Nth queued caller can wait up to N × `OverallTimeout`.
+  pages × `MaxPageAttempts` × HTTP attempts × attempt timeout. After a failed rebuild, `FailureRetryDelay` (default 30 s) keeps
+  later requests from waiting on the upstream again: they receive the stale dataset or fail fast with the same status, so at most
+  one request per delay window pays the up-to-`OverallTimeout` probe. Serving stale data immediately and refreshing in the
+  background would remove that probe wait too.

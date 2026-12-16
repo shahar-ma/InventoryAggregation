@@ -50,8 +50,9 @@ public sealed class InventoryApiOptions
     public TimeSpan MaxStale { get; init; } = TimeSpan.Zero;
 
     /// <summary>
-    /// Cooldown after a failed rebuild during which stale data is served immediately without re-attempting the upstream
-    /// (negative caching). <see cref="TimeSpan.Zero"/> disables the cooldown so every request after expiry retries the upstream.
+    /// Cooldown after a failed rebuild (negative caching). While it runs, requests do not re-attempt the upstream: they receive the
+    /// stale dataset when one is within <see cref="MaxStale"/>, and otherwise fail immediately with the same failure kind.
+    /// <see cref="TimeSpan.Zero"/> disables the cooldown, so every request that needs a rebuild retries the upstream.
     /// </summary>
     public TimeSpan FailureRetryDelay { get; set; } = TimeSpan.FromSeconds(30);
 

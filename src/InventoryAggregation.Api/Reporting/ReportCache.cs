@@ -7,9 +7,11 @@ namespace InventoryAggregation.Api.Reporting;
 
 /// <summary>
 /// Single-entry, single-flight cache for the report. The dataset is static, so rebuilding it (a dozen upstream calls) for
-/// every inbound request would be wasteful, and N simultaneous callers must not trigger N simultaneous rebuilds. Failures
-/// without a stale fallback are never cached; when falling back to stale data, <see cref="InventoryApiOptions.FailureRetryDelay"/>
-/// applies a cooldown before retrying the upstream. A <see cref="InventoryApiOptions.CacheDuration"/> of zero disables caching.
+/// every inbound request would be wasteful, and N simultaneous callers must not trigger N simultaneous rebuilds. A failed
+/// rebuild starts a cooldown (<see cref="InventoryApiOptions.FailureRetryDelay"/>): with a stale dataset to fall back to, that
+/// dataset is served immediately; without one, requests fail fast with the same failure kind instead of each calling the upstream
+/// again and queueing behind one another for up to <see cref="InventoryApiOptions.OverallTimeout"/> apiece. Cancellation is not a
+/// failure and starts no cooldown. A <see cref="InventoryApiOptions.CacheDuration"/> of zero disables caching.
 /// </summary>
 /// <param name="options">Configuration controlling cache TTL (<see cref="InventoryApiOptions.CacheDuration"/>), stale fallback window (<see cref="InventoryApiOptions.MaxStale"/>), and failure cooldown (<see cref="InventoryApiOptions.FailureRetryDelay"/>).</param>
 /// <param name="clock">The time provider used to evaluate cache expiration, staleness age, and failure cooldown.</param>
@@ -18,8 +20,12 @@ public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvi
 {
     private sealed record Entry(SanitizedInventoryBatch Batch, DateTimeOffset ExpiresAt, DateTimeOffset RetryAfterUtc = default);
 
+    /// <summary>A recent failed rebuild with no usable stale dataset; requests fail fast with the same failure kind until the retry time.</summary>
+    private sealed record FailureEntry(InventoryDataFailure Failure, DateTimeOffset RetryAfterUtc);
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile Entry? _entry;
+    private volatile FailureEntry? _failure;
 
     /// <summary>Releases the semaphore used to coordinate report creation.</summary>
     public void Dispose() => _gate.Dispose();
@@ -28,6 +34,7 @@ public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvi
     /// <param name="factory">Creates a report when no fresh cached report is available.</param>
     /// <param name="cancellationToken">Cancels waiting for the cache or building the report.</param>
     /// <returns>The cached or newly created report.</returns>
+    /// <exception cref="InventoryDataException">The rebuild failed with no usable stale dataset, or a recent such failure is still cooling down.</exception>
     /// <exception cref="ObjectDisposedException">The current instance has already been disposed.</exception>
     /// <exception cref="OperationCanceledException">The operation was canceled via <paramref name="cancellationToken"/>.</exception>
     public async Task<CacheLookupResult> GetOrCreateAsync(
@@ -39,6 +46,8 @@ public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvi
             return cached;
         }
 
+        ThrowIfCoolingDown();
+
         await _gate.WaitAsync(cancellationToken);
         try
         {
@@ -46,6 +55,9 @@ public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvi
             {
                 return available;
             }
+
+            // Callers that queued behind a leader that has since failed must not each repeat the failing rebuild.
+            ThrowIfCoolingDown();
 
             try
             {
@@ -70,10 +82,36 @@ public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvi
                 logger.LogGetOrCreateReportFailure(ex.Failure, staleEntry.Batch.FetchedAtUtc, ex);
                 return new CacheLookupResult(staleEntry.Batch, IsStale: true);
             }
+            catch (InventoryDataException ex)
+            {
+                // No usable stale dataset (cold cache, or older than MaxStale): remember the failure so the next callers fail fast.
+                RememberFailure(ex);
+                throw;
+            }
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    private void ThrowIfCoolingDown()
+    {
+        var failure = _failure;
+        if (failure is not null && failure.RetryAfterUtc > clock.GetUtcNow())
+        {
+            throw new InventoryDataException(
+                failure.Failure,
+                "The inventory source failed recently; not retrying until the failure cooldown elapses.");
+        }
+    }
+
+    private void RememberFailure(InventoryDataException exception)
+    {
+        var retryDelay = options.Value.FailureRetryDelay;
+        if (retryDelay > TimeSpan.Zero)
+        {
+            _failure = new FailureEntry(exception.Failure, clock.GetUtcNow() + retryDelay);
         }
     }
 
