@@ -65,7 +65,7 @@ public class InventoryReportServiceTests
     [Fact]
     public async Task GetReportAsync_ReusesTheCachedReport_UntilItExpires()
     {
-        var source = new FakeSource(Mixed);
+        var source = new FakeSource(() => Mixed());
         var (service, cache, clock) = Create(source);
         using var cacheLifetime = cache;
 
