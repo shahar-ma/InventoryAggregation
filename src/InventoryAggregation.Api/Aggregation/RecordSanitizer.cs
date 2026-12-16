@@ -21,7 +21,7 @@ public static class RecordSanitizer
 
         foreach (var candidate in raw)
         {
-            var record = TryConvert(candidate, out var problem);
+            var record = candidate.TryConvert(out var problem);
             if (record is null)
             {
                 var label = candidate?.Id is { } id ? $"id {id}" : "unknown id";
@@ -42,35 +42,6 @@ public static class RecordSanitizer
     /// <param name="raw">The raw record, possibly <see langword="null"/>.</param>
     /// <param name="problem">The reason the record was rejected, or an empty string when it is valid.</param>
     /// <returns>The validated record, or <see langword="null"/> when the record is rejected.</returns>
-    private static InventoryRecord? TryConvert(RawInventoryRecord? raw, out string problem)
-    {
-        if (raw is null)
-        {
-            problem = "the record is null";
-            return null;
-        }
-
-        problem = (raw.Id, raw.Name, raw.Category, raw.Price, raw.Quantity, raw.LastUpdated) switch
-        {
-            (null, _, _, _, _, _) => "id is missing",
-            (_, var name, _, _, _, _) when string.IsNullOrWhiteSpace(name) => "name is missing or blank",
-            (_, _, var cat, _, _, _) when string.IsNullOrWhiteSpace(cat) => "category is missing or blank",
-            (_, _, _, null, _, _) => "price is missing",
-            (_, _, _, < 0m, _, _) => "price is negative",
-            (_, _, _, _, null, _) => "quantity is missing",
-            (_, _, _, _, < 0, _) => "quantity is negative",
-            (_, _, _, _, _, null) => "lastUpdated is missing",
-            _ => string.Empty
-        };
-
-        return problem.Length > 0
-            ? null
-            : new InventoryRecord(
-                raw.Id!.Value,
-                raw.Name!.Trim(),
-                raw.Category!.Trim(),
-                raw.Price!.Value,
-                raw.Quantity!.Value,
-                raw.LastUpdated!.Value.UtcDateTime);
-    }
+    private static InventoryRecord? TryConvert(this RawInventoryRecord? raw, out string problem)
+        => raw.TryToInventoryRecord(out var record, out problem) ? record : null;
 }

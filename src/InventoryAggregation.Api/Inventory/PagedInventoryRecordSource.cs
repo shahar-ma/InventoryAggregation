@@ -99,9 +99,8 @@ public sealed class PagedInventoryRecordSource(
     /// <exception cref="InventoryDataException">Conflicting duplicates were found and <paramref name="allowLenientDuplicates"/> is <c>false</c>.</exception>
     private static RetrievedInventory Deduplicate(List<RawInventoryRecord?> records, bool allowLenientDuplicates)
     {
-        var byId = new Dictionary<long, RawInventoryRecord>();
+        var entriesById = new Dictionary<long, (RawInventoryRecord Record, int OutputIndex)>();
         var output = new List<RawInventoryRecord?>(records.Count);
-        var indexById = new Dictionary<long, int>();
         var duplicates = 0;
 
         foreach (var record in records)
@@ -113,39 +112,59 @@ public sealed class PagedInventoryRecordSource(
             }
 
             var id = record.Id.Value;
-
-            if (byId.TryAdd(id, record))
+            if (!entriesById.TryGetValue(id, out var entry))
             {
-                indexById[id] = output.Count;
+                entriesById[id] = (record, output.Count);
                 output.Add(record);
                 continue;
             }
 
-            var existing = byId[id];
-            if (existing == record)
-            {
-                duplicates++;
-                continue;
-            }
-
-            if (!allowLenientDuplicates)
-            {
-                throw new InventoryDataException(
-                    InventoryDataFailure.InvalidResponse,
-                    $"The inventory API returned conflicting records for id {id}.");
-            }
-
-            // Latest lastUpdated wins; keep existing on tie for deterministic ordering.
-            if (record.LastUpdated > existing.LastUpdated)
-            {
-                byId[id] = record;
-                output[indexById[id]] = record;
-            }
-
             duplicates++;
+            var winner = ResolveDuplicate(id, entry.Record, record, allowLenientDuplicates);
+            if (!ReferenceEquals(winner, entry.Record))
+            {
+                entriesById[id] = (winner, entry.OutputIndex);
+                output[entry.OutputIndex] = winner;
+            }
         }
 
         return new RetrievedInventory(output, duplicates);
+    }
+
+    /// <summary>
+    /// Resolves a duplicate record sharing <paramref name="id"/>: returns <paramref name="existing"/> when
+    /// <paramref name="incoming"/> is identical, throws when <paramref name="allowLenientDuplicates"/> is
+    /// <see langword="false"/>, and otherwise picks the record with the later
+    /// <see cref="RawInventoryRecord.LastUpdated"/> (keeping <paramref name="existing"/> on ties)[cite: 2, 3].
+    /// </summary>
+    /// <param name="id">The shared item identifier.</param>
+    /// <param name="existing">The record currently retained for <paramref name="id"/>.</param>
+    /// <param name="incoming">The later-seen duplicate record for <paramref name="id"/>.</param>
+    /// <param name="allowLenientDuplicates">Whether conflicting duplicates may be resolved instead of failing[cite: 2].</param>
+    /// <returns>The record that should be kept for <paramref name="id"/>.</returns>
+    /// <exception cref="InventoryDataException">
+    /// Conflicting records were found for <paramref name="id"/> and <paramref name="allowLenientDuplicates"/> is
+    /// <see langword="false"/>[cite: 2].
+    /// </exception>
+    private static RawInventoryRecord ResolveDuplicate(
+        long id,
+        RawInventoryRecord existing,
+        RawInventoryRecord incoming,
+        bool allowLenientDuplicates)
+    {
+        if (existing == incoming)
+        {
+            return existing;
+        }
+
+        if (!allowLenientDuplicates)
+        {
+            throw new InventoryDataException(
+                InventoryDataFailure.InvalidResponse,
+                $"The inventory API returned conflicting records for id {id}.");
+        }
+
+        return incoming.LastUpdated > existing.LastUpdated ? incoming : existing;
     }
 
     /// <summary>Fetches one page, re-fetching up to <paramref name="maxAttempts"/> times while its content fails validation.</summary>

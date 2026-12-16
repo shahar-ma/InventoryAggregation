@@ -20,21 +20,39 @@ public sealed class InventoryAggregator : IInventoryAggregator
     public AggregationResult Aggregate(IEnumerable<InventoryRecord> records, ReportQuery? query = null)
     {
         ArgumentNullException.ThrowIfNull(records);
-        query ??= new ReportQuery();
+        ReportQuery effectiveQuery = query ?? new ReportQuery();
 
         var all = records.ToList();
+        var eligible = FilterRecords(all, effectiveQuery, out var zeroExcludedCount);
+        var accumulators = BuildAccumulators(eligible);
+        var filteredCategories = BuildAndFilterCategories(accumulators, effectiveQuery.MinValue);
+        var sortedCategories = SortCategories(filteredCategories, effectiveQuery.SortBy ?? QuerySortField.Category);
+
+        return new AggregationResult(sortedCategories, zeroExcludedCount);
+    }
+
+    private static List<InventoryRecord> FilterRecords(
+        List<InventoryRecord> all,
+        ReportQuery query,
+        out int zeroExcludedCount)
+    {
         var eligible = query.IncludeZero
             ? all
             : [.. all.Where(static r => r.Quantity > 0)];
 
-        var zeroExcludedCount = query.IncludeZero ? 0 : all.Count - eligible.Count;
+        zeroExcludedCount = query.IncludeZero ? 0 : all.Count - eligible.Count;
 
-        if (!string.IsNullOrWhiteSpace(query.Category))
+        if (string.IsNullOrWhiteSpace(query.Category))
         {
-            var targetCategory = query.Category.Trim();
-            eligible = [.. eligible.Where(r => string.Equals(r.Category, targetCategory, StringComparison.OrdinalIgnoreCase))];
+            return eligible;
         }
 
+        var targetCategory = query.Category.Trim();
+        return [.. eligible.Where(r => string.Equals(r.Category, targetCategory, StringComparison.OrdinalIgnoreCase))];
+    }
+
+    private static Dictionary<string, CategoryAccumulator> BuildAccumulators(IEnumerable<InventoryRecord> eligible)
+    {
         // Case-insensitive grouping: "electronics" and "Electronics" are one category.
         var accumulators = new Dictionary<string, CategoryAccumulator>(StringComparer.OrdinalIgnoreCase);
 
@@ -49,35 +67,45 @@ public sealed class InventoryAggregator : IInventoryAggregator
             accumulator.Add(record);
         }
 
-        List<CategoryAggregate> categories;
+        return accumulators;
+    }
 
-        if (query.MinValue is { } minValue)
-        {
-            categories = [.. accumulators.Values
-            .Select(static a => a.Build())
-            .Where(c => c.TotalInventoryValue >= minValue)];
-        }
-        else
-        {
-            categories = [.. accumulators.Values.Select(static a => a.Build())];
-        }
+    private static List<CategoryAggregate> BuildAndFilterCategories(
+        Dictionary<string, CategoryAccumulator> accumulators,
+        decimal? minValue)
+    {
+        var built = accumulators.Values.Select(static a => a.Build());
 
-        categories = [.. (query.SortBy switch
-        {
-            QuerySortField.Value => categories
-                .OrderByDescending(static c => c.TotalInventoryValue)
-                .ThenBy(static c => c.Category, StringComparer.OrdinalIgnoreCase),
-            QuerySortField.Count => categories
-                .OrderByDescending(static c => c.AvailableRecordCount)
-                .ThenBy(static c => c.Category, StringComparer.OrdinalIgnoreCase),
-            QuerySortField.Updated => categories
-                .OrderByDescending(static c => c.MostRecentlyUpdated.LastUpdatedUtc)
-                .ThenBy(static c => c.Category, StringComparer.OrdinalIgnoreCase),
-            _ => categories
-                .OrderBy(static c => c.Category, StringComparer.OrdinalIgnoreCase),
-        })];
+        return minValue is { } threshold
+            ? [.. built.Where(c => c.TotalInventoryValue >= threshold)]
+            : [.. built];
+    }
 
-        return new AggregationResult(categories, zeroExcludedCount);
+    private static List<CategoryAggregate> SortCategories(
+        IEnumerable<CategoryAggregate> categories,
+        QuerySortField sortBy)
+    {
+        var list = categories.ToList();
+        list.Sort((a, b) => CompareCategories(a, b, sortBy));
+        return list;
+    }
+
+    private static int CompareCategories(
+        CategoryAggregate a,
+        CategoryAggregate b,
+        QuerySortField sortBy)
+    {
+        var comparison = sortBy switch
+        {
+            QuerySortField.Value => b.TotalInventoryValue.CompareTo(a.TotalInventoryValue),
+            QuerySortField.Count => b.AvailableRecordCount.CompareTo(a.AvailableRecordCount),
+            QuerySortField.Updated => b.MostRecentlyUpdated.LastUpdatedUtc.CompareTo(a.MostRecentlyUpdated.LastUpdatedUtc),
+            _ => 0,
+        };
+
+        return comparison != 0
+            ? comparison
+            : string.Compare(a.Category, b.Category, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Running totals for one category while the input is streamed once.</summary>
