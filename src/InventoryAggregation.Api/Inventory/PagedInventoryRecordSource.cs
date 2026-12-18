@@ -1,9 +1,9 @@
+namespace InventoryAggregation.Api.Inventory;
+
 using InventoryAggregation.Api.Configuration;
 using InventoryAggregation.Api.Domain;
 using InventoryAggregation.Api.Infrastructure;
 using Microsoft.Extensions.Options;
-
-namespace InventoryAggregation.Api.Inventory;
 
 /// <summary>
 /// Walks every page of the upstream API and returns what it received, failing only when the read itself cannot be trusted.
@@ -189,11 +189,14 @@ public sealed class PagedInventoryRecordSource(
             var problem = result.Validate(page, requestedPageSize, expected);
 
             if (problem is null)
+            {
                 return result;
+            }
 
             lastProblem = problem;
             logger.LogPageFailedValidation(page, attempt, maxAttempts, lastProblem);
         }
+
         throw new InventoryDataException(
             InventoryDataFailure.InvalidResponse,
             $"Page {page} failed validation after {maxAttempts} attempt(s): {lastProblem}.");

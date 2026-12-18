@@ -1,7 +1,7 @@
+namespace InventoryAggregation.Api.Inventory;
+
 using InventoryAggregation.Api.Domain;
 using InventoryAggregation.Api.Infrastructure;
-
-namespace InventoryAggregation.Api.Inventory;
 
 /// <summary>
 /// One page of the upstream response with a complete pagination envelope.
@@ -64,7 +64,7 @@ public sealed record InventoryPage(
     /// <returns><see langword="true"/> when <see cref="Records"/> holds exactly <paramref name="expectedCount"/> records.</returns>
     internal bool IsExpectedCount(int page, out int expectedCount)
     {
-        expectedCount =(int)Math.Clamp(TotalRecords - ((long)(page - 1) * PageSize), 0L, PageSize);
+        expectedCount = (int)Math.Clamp(TotalRecords - ((long)(page - 1) * PageSize), 0L, PageSize);
         return Records.Count == expectedCount;
     }
 
@@ -73,8 +73,8 @@ public sealed record InventoryPage(
     /// <returns>A description of the validation failure, or <see langword="null"/> if valid.</returns>
     internal string? ValidateRequest(int requestedPageSize)
     {
-        if (PageSize < 1 || PageSize > requestedPageSize)
-            return (string?)$"the response reports page size {PageSize} for a request of {requestedPageSize}";
-        return null;
+        return PageSize < 1 || PageSize > requestedPageSize
+            ? (string?)$"the response reports page size {PageSize} for a request of {requestedPageSize}"
+            : null;
     }
 }

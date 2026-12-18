@@ -23,6 +23,6 @@ public enum InventoryDataFailure
 public sealed class InventoryDataException(InventoryDataFailure failure, string message, Exception? innerException = null)
     : Exception(message, innerException)
 {
-    /// <summary>The coarse reason for the failure.</summary>
+    /// <summary>Gets the coarse reason for the failure.</summary>
     public InventoryDataFailure Failure { get; } = failure;
 }

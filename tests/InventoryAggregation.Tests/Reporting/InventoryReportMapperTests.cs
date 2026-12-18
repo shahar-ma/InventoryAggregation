@@ -1,15 +1,23 @@
+﻿namespace InventoryAggregation.Tests.Reporting;
+
 using System.Text.Json;
 using InventoryAggregation.Api.Contracts;
 using InventoryAggregation.Api.Domain;
+using InventoryAggregation.Tests.Support;
 
-namespace InventoryAggregation.Tests.Reporting;
-
+/// <summary>
+/// Unit tests for <see cref="InventoryReportMapper"/> verifying timestamp UTC conversion and ISO-8601 <c>Z</c> JSON serialization.
+/// </summary>
 public class InventoryReportMapperTests
 {
+    /// <summary>
+    /// Verifies that nullable <see cref="ReportStatistics.DataFetchedAtUtc"/> maps to UTC <see cref="DateTime"/> or <see langword="null"/>.
+    /// </summary>
+    /// <param name="hasFetchedTimestamp">Indicates whether a non-null fetch timestamp is supplied on the report statistics.</param>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void ToResponse_MapsNullableDataFetchedAtUtc(bool hasFetchedTimestamp)
+    public void ToResponseMapsNullableDataFetchedAtUtc(bool hasFetchedTimestamp)
     {
         DateTimeOffset? fetchedAt = hasFetchedTimestamp
             ? new DateTimeOffset(2026, 10, 15, 12, 0, 0, TimeSpan.Zero)
@@ -32,11 +40,15 @@ public class InventoryReportMapperTests
         Assert.Equal(fetchedAt?.UtcDateTime, response.Summary.DataFetchedAt);
     }
 
+    /// <summary>
+    /// Verifies that <see cref="InventoryReportMapper.ToResponse"/> serializes <c>generatedAt</c> and <c>dataFetchedAt</c> as UTC with a <c>Z</c> suffix across time offsets.
+    /// </summary>
+    /// <param name="offsetHours">The source timezone offset in hours used to construct input timestamps.</param>
     [Theory]
-    [InlineData(0)]    // zero offset: the case that used to serialise as "+00:00"
+    [InlineData(0)] // zero offset: the case that used to serialise as "+00:00"
     [InlineData(2)]
     [InlineData(-5)]
-    public void ToResponse_SerialisesGeneratedAtAndDataFetchedAt_AsUtcWithAZSuffix(int offsetHours)
+    public void ToResponseSerialisesGeneratedAtAndDataFetchedAtAsUtcWithAZSuffix(int offsetHours)
     {
         var offset = TimeSpan.FromHours(offsetHours);
         var generatedAt = new DateTimeOffset(2026, 10, 15, 16, 30, 0, TimeSpan.Zero).ToOffset(offset);
@@ -48,7 +60,7 @@ public class InventoryReportMapperTests
         Assert.Equal(DateTimeKind.Utc, response.Summary.GeneratedAt.Kind);
         Assert.Equal(new DateTime(2026, 10, 15, 16, 30, 0, DateTimeKind.Utc), response.Summary.GeneratedAt);
 
-        var json = JsonSerializer.Serialize(response.Summary, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var json = JsonSerializer.Serialize(response.Summary, TestData.JsonSerializerWebOptions);
         Assert.Contains("\"generatedAt\":\"2026-10-15T16:30:00Z\"", json);
         Assert.Contains("\"dataFetchedAt\":\"2026-10-15T12:00:00Z\"", json);
         Assert.DoesNotContain("+00:00", json);

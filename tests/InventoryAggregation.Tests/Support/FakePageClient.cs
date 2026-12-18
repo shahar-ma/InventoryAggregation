@@ -1,27 +1,47 @@
-using InventoryAggregation.Api.Inventory;
-using System.Collections.Concurrent;
+﻿namespace InventoryAggregation.Tests.Support;
 
-namespace InventoryAggregation.Tests.Support;
+using System.Collections.Concurrent;
+using InventoryAggregation.Api.Inventory;
 
 /// <summary>In-memory <see cref="IInventoryPageClient"/>: no HTTP involved. The responder gets (page, requestedPageSize, attemptForThatPage).</summary>
+/// <param name="responder">
+/// Callback invoked to build each <see cref="InventoryPage"/>, receiving the 1-based page number, requested page
+/// size, and 1-based attempt count for that page.
+/// </param>
+/// <param name="latency">
+/// Optional artificial delay awaited before invoking <paramref name="responder"/>.
+/// </param>
 internal sealed class FakePageClient(Func<int, int, int, InventoryPage> responder, TimeSpan? latency = null) : IInventoryPageClient
 {
-    private readonly ConcurrentQueue<(int Page, int PageSize)> _calls = new();
-    private readonly ConcurrentDictionary<int, int> _attempts = new();
-    private int _inFlight;
-    private int _maxInFlight;
+    private readonly ConcurrentQueue<(int Page, int PageSize)> calls = new();
+    private readonly ConcurrentDictionary<int, int> attempts = new();
+    private int inFlight;
+    private int maxInFlight;
 
-    public IReadOnlyCollection<(int Page, int PageSize)> Calls => _calls;
+    /// <summary>
+    /// Gets the recorded page and page-size pairs requested from this client.
+    /// </summary>
+    public IReadOnlyCollection<(int Page, int PageSize)> Calls => calls;
 
-    public int MaxInFlight => Volatile.Read(ref _maxInFlight);
+    /// <summary>
+    /// Gets the peak number of concurrent <see cref="GetPageAsync"/> executions observed across calls.
+    /// </summary>
+    public int MaxInFlight => Volatile.Read(ref maxInFlight);
 
+    /// <summary>
+    /// Simulates fetching a single inventory page after optional latency and delegates result creation to the configured responder.
+    /// </summary>
+    /// <param name="page">The one-based page number requested.</param>
+    /// <param name="pageSize">The requested page size.</param>
+    /// <param name="cancellationToken">A token used to observe cancellation before or during simulated delay.</param>
+    /// <returns>The <see cref="InventoryPage"/> produced by the responder for the requested page and attempt.</returns>
     public async Task<InventoryPage> GetPageAsync(int page, int pageSize, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        _calls.Enqueue((page, pageSize));
-        var attempt = _attempts.AddOrUpdate(page, 1, static (_, n) => n + 1);
-        TrackConcurrency(Interlocked.Increment(ref _inFlight));
+        calls.Enqueue((page, pageSize));
+        var attempt = attempts.AddOrUpdate(page, 1, static (_, n) => n + 1);
+        TrackConcurrency(Interlocked.Increment(ref inFlight));
 
         try
         {
@@ -34,7 +54,7 @@ internal sealed class FakePageClient(Func<int, int, int, InventoryPage> responde
         }
         finally
         {
-            Interlocked.Decrement(ref _inFlight);
+            Interlocked.Decrement(ref inFlight);
         }
     }
 
@@ -43,12 +63,12 @@ internal sealed class FakePageClient(Func<int, int, int, InventoryPage> responde
         int snapshot;
         do
         {
-            snapshot = Volatile.Read(ref _maxInFlight);
+            snapshot = Volatile.Read(ref maxInFlight);
             if (current <= snapshot)
             {
                 return;
             }
         }
-        while (Interlocked.CompareExchange(ref _maxInFlight, current, snapshot) != snapshot);
+        while (Interlocked.CompareExchange(ref maxInFlight, current, snapshot) != snapshot);
     }
 }

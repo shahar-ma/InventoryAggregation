@@ -1,16 +1,20 @@
+﻿namespace InventoryAggregation.Tests.Aggregation;
+
+using System.Diagnostics.CodeAnalysis;
 using InventoryAggregation.Api.Aggregation;
 using InventoryAggregation.Api.Domain;
 using InventoryAggregation.Tests.Support;
-using System.Diagnostics.CodeAnalysis;
 
-namespace InventoryAggregation.Tests.Aggregation;
-
+/// <summary>
+/// Unit tests for <see cref="RecordSanitizer"/> verifying normalization, validation error reporting, and input guards.
+/// </summary>
 public class RecordSanitizerTests
 {
-    private static RawInventoryRecord Valid() => TestData.Raw(7, "Hardware", 2.50m, 3, name: "Widget");
-
+    /// <summary>
+    /// Verifies that valid raw records are converted, trimmed, and normalized to UTC timestamps.
+    /// </summary>
     [Fact]
-    public void Sanitize_ConvertsValidRecords_TrimsText_AndNormalisesTimestampToUtc()
+    public void SanitizeConvertsValidRecordsTrimsTextAndNormalisesTimestampToUtc()
     {
         var local = new DateTimeOffset(2026, 10, 15, 14, 30, 0, TimeSpan.FromHours(2));
         var raw = new RawInventoryRecord(7, "  Widget  ", "  Hardware ", 2.50m, 3, local);
@@ -23,15 +27,11 @@ public class RecordSanitizerTests
         Assert.Equal(DateTimeKind.Utc, record.LastUpdatedUtc.Kind);
     }
 
-    [Fact]
-    public void Sanitize_KeepsZeroQuantityRecords_BecauseExcludingThemIsTheAggregatorsJob()
-    {
-        var result = RecordSanitizer.Sanitize([Valid() with { Quantity = 0 }]);
-
-        Assert.Single(result.Records);
-        Assert.Empty(result.Problems);
-    }
-
+    /// <summary>
+    /// Verifies that invalid or missing field scenarios exclude the record and produce the expected problem message.
+    /// </summary>
+    /// <param name="scenario">The name of the invalid record scenario under test.</param>
+    /// <param name="expectedProblem">The expected diagnostic message explaining why the record was excluded.</param>
     [Theory]
     [InlineData("null", "Record at position 0 (unknown id) excluded: the record is null.")]
     [InlineData("missing-id", "Record at position 0 (unknown id) excluded: id is missing.")]
@@ -43,12 +43,44 @@ public class RecordSanitizerTests
     [InlineData("missing-quantity", "Record at position 0 (id 7) excluded: quantity is missing.")]
     [InlineData("negative-quantity", "Record at position 0 (id 7) excluded: quantity is negative.")]
     [InlineData("missing-timestamp", "Record at position 0 (id 7) excluded: lastUpdated is missing.")]
-    public void Sanitize_ExcludesUntrustworthyRecords_AndExplainsWhy(string scenario, string expectedProblem)
+    public void SanitizeExcludesUntrustworthyRecordsAndExplainsWhy(string scenario, string expectedProblem)
     {
         var result = RecordSanitizer.Sanitize([UntrustworthyRecord(scenario)]);
 
         Assert.Empty(result.Records);
         Assert.Equal(expectedProblem, Assert.Single(result.Problems));
+    }
+
+    /// <summary>
+    /// Verifies that zero-quantity records pass sanitization so quantity filtering remains in the aggregator.
+    /// </summary>
+    [Fact]
+    public void SanitizeKeepsZeroQuantityRecordsBecauseExcludingThemIsTheAggregatorsJob()
+    {
+        var result = RecordSanitizer.Sanitize([Valid() with { Quantity = 0 }]);
+
+        Assert.Single(result.Records);
+        Assert.Empty(result.Problems);
+    }
+
+    /// <summary>
+    /// Verifies that passing a <see langword="null"/> input sequence throws <see cref="ArgumentNullException"/>.
+    /// </summary>
+    [Fact]
+    [ExcludeFromCodeCoverage]
+    public void SanitizeRejectsNullInput() =>
+    Assert.Throws<ArgumentNullException>(() => RecordSanitizer.Sanitize(null!));
+
+    /// <summary>
+    /// Verifies that excluded record messages include the zero-based source index while keeping valid records.
+    /// </summary>
+    [Fact]
+    public void SanitizeReportsThePositionOfEachExcludedRecordAndKeepsTheRest()
+    {
+        var result = RecordSanitizer.Sanitize([TestData.Raw(1), Valid() with { Price = -1m }, TestData.Raw(3)]);
+
+        Assert.Equal([1L, 3L], result.Records.Select(r => r.Id));
+        Assert.Contains("position 1", Assert.Single(result.Problems));
     }
 
     [ExcludeFromCodeCoverage]
@@ -67,17 +99,5 @@ public class RecordSanitizerTests
         _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "Unknown scenario."),
     };
 
-    [Fact]
-    public void Sanitize_ReportsThePositionOfEachExcludedRecord_AndKeepsTheRest()
-    {
-        var result = RecordSanitizer.Sanitize([TestData.Raw(1), Valid() with { Price = -1m }, TestData.Raw(3)]);
-
-        Assert.Equal([1L, 3L], result.Records.Select(r => r.Id));
-        Assert.Contains("position 1", Assert.Single(result.Problems));
-    }
-
-    [Fact]
-    [ExcludeFromCodeCoverage]
-    public void Sanitize_RejectsNullInput() =>
-        Assert.Throws<ArgumentNullException>(() => RecordSanitizer.Sanitize(null!));
+    private static RawInventoryRecord Valid() => TestData.Raw(7, "Hardware", 2.50m, 3, name: "Widget");
 }

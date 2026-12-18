@@ -1,9 +1,9 @@
+namespace InventoryAggregation.Api.Reporting;
+
 using InventoryAggregation.Api.Configuration;
 using InventoryAggregation.Api.Infrastructure;
 using InventoryAggregation.Api.Inventory;
 using Microsoft.Extensions.Options;
-
-namespace InventoryAggregation.Api.Reporting;
 
 /// <summary>
 /// Single-entry, single-flight cache for the report. The dataset is static, so rebuilding it (a dozen upstream calls) for
@@ -15,20 +15,15 @@ namespace InventoryAggregation.Api.Reporting;
 /// </summary>
 /// <param name="options">Configuration controlling cache TTL (<see cref="InventoryApiOptions.CacheDuration"/>), stale fallback window (<see cref="InventoryApiOptions.MaxStale"/>), and failure cooldown (<see cref="InventoryApiOptions.FailureRetryDelay"/>).</param>
 /// <param name="clock">The time provider used to evaluate cache expiration, staleness age, and failure cooldown.</param>
-/// <param name="logger">The logger used to record upstream refresh failures when falling back to stale data.</param> 
+/// <param name="logger">The logger used to record upstream refresh failures when falling back to stale data.</param>
 public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvider clock, ILogger<ReportCache> logger) : IDisposable
 {
-    private sealed record Entry(SanitizedInventoryBatch Batch, DateTimeOffset ExpiresAt, DateTimeOffset RetryAfterUtc = default);
-
-    /// <summary>A recent failed rebuild with no usable stale dataset; requests fail fast with the same failure kind until the retry time.</summary>
-    private sealed record FailureEntry(InventoryDataFailure Failure, DateTimeOffset RetryAfterUtc);
-
-    private readonly SemaphoreSlim _gate = new(1, 1);
-    private volatile Entry? _entry;
-    private volatile FailureEntry? _failure;
+    private readonly SemaphoreSlim gate = new(1, 1);
+    private volatile Entry? entry;
+    private volatile FailureEntry? failure;
 
     /// <summary>Releases the semaphore used to coordinate report creation.</summary>
-    public void Dispose() => _gate.Dispose();
+    public void Dispose() => gate.Dispose();
 
     /// <summary>Returns a fresh cached report or builds and caches one report for concurrent callers.</summary>
     /// <param name="factory">Creates a report when no fresh cached report is available.</param>
@@ -48,7 +43,7 @@ public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvi
 
         ThrowIfCoolingDown();
 
-        await _gate.WaitAsync(cancellationToken);
+        await gate.WaitAsync(cancellationToken);
         try
         {
             if (TryGetAvailable(out var available))
@@ -66,7 +61,7 @@ public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvi
                 var ttl = options.Value.CacheDuration;
                 if (ttl > TimeSpan.Zero)
                 {
-                    _entry = new Entry(batch, clock.GetUtcNow() + ttl);
+                    entry = new Entry(batch, clock.GetUtcNow() + ttl);
                 }
 
                 return new CacheLookupResult(batch, IsStale: false);
@@ -76,7 +71,7 @@ public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvi
                 var retryDelay = options.Value.FailureRetryDelay;
                 if (retryDelay > TimeSpan.Zero)
                 {
-                    _entry = staleEntry with { RetryAfterUtc = now + retryDelay };
+                    entry = staleEntry with { RetryAfterUtc = now + retryDelay };
                 }
 
                 logger.LogGetOrCreateReportFailure(ex.Failure, staleEntry.Batch.FetchedAtUtc, ex);
@@ -91,19 +86,14 @@ public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvi
         }
         finally
         {
-            _gate.Release();
+            gate.Release();
         }
     }
 
-    private void ThrowIfCoolingDown()
+    private bool IsWithinMaxStale(Entry entry, DateTimeOffset now)
     {
-        var failure = _failure;
-        if (failure is not null && failure.RetryAfterUtc > clock.GetUtcNow())
-        {
-            throw new InventoryDataException(
-                failure.Failure,
-                "The inventory source failed recently; not retrying until the failure cooldown elapses.");
-        }
+        var maxStale = options.Value.MaxStale;
+        return maxStale > TimeSpan.Zero && now - entry.ExpiresAt <= maxStale;
     }
 
     private void RememberFailure(InventoryDataException exception)
@@ -111,25 +101,36 @@ public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvi
         var retryDelay = options.Value.FailureRetryDelay;
         if (retryDelay > TimeSpan.Zero)
         {
-            _failure = new FailureEntry(exception.Failure, clock.GetUtcNow() + retryDelay);
+            failure = new FailureEntry(exception.Failure, clock.GetUtcNow() + retryDelay);
+        }
+    }
+
+    private void ThrowIfCoolingDown()
+    {
+        var currentFailure = this.failure;
+        if (currentFailure is not null && currentFailure.RetryAfterUtc > clock.GetUtcNow())
+        {
+            throw new InventoryDataException(
+                currentFailure.Failure,
+                "The inventory source failed recently; not retrying until the failure cooldown elapses.");
         }
     }
 
     private bool TryGetAvailable(out CacheLookupResult result)
     {
-        var entry = _entry;
-        if (entry is not null)
+        var item = this.entry;
+        if (item is not null)
         {
             var now = clock.GetUtcNow();
-            if (entry.ExpiresAt > now)
+            if (item.ExpiresAt > now)
             {
-                result = new CacheLookupResult(entry.Batch, IsStale: false);
+                result = new CacheLookupResult(item.Batch, IsStale: false);
                 return true;
             }
 
-            if (entry.RetryAfterUtc > now && IsWithinMaxStale(entry, now))
+            if (item.RetryAfterUtc > now && IsWithinMaxStale(item, now))
             {
-                result = new CacheLookupResult(entry.Batch, IsStale: true);
+                result = new CacheLookupResult(item.Batch, IsStale: true);
                 return true;
             }
         }
@@ -140,7 +141,7 @@ public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvi
 
     private bool TryGetStale(out Entry entry, out DateTimeOffset now)
     {
-        var current = _entry;
+        var current = this.entry;
         now = clock.GetUtcNow();
         if (current is not null && IsWithinMaxStale(current, now))
         {
@@ -152,9 +153,8 @@ public sealed class ReportCache(IOptions<InventoryApiOptions> options, TimeProvi
         return false;
     }
 
-    private bool IsWithinMaxStale(Entry entry, DateTimeOffset now)
-    {
-        var maxStale = options.Value.MaxStale;
-        return maxStale > TimeSpan.Zero && now - entry.ExpiresAt <= maxStale;
-    }
+    private sealed record Entry(SanitizedInventoryBatch Batch, DateTimeOffset ExpiresAt, DateTimeOffset RetryAfterUtc = default);
+
+    /// <summary>A recent failed rebuild with no usable stale dataset; requests fail fast with the same failure kind until the retry time.</summary>
+    private sealed record FailureEntry(InventoryDataFailure Failure, DateTimeOffset RetryAfterUtc);
 }

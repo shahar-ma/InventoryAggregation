@@ -1,6 +1,6 @@
-using InventoryAggregation.Api.Domain;
-
 namespace InventoryAggregation.Api.Aggregation;
+
+using InventoryAggregation.Api.Domain;
 
 /// <summary>Turns validated inventory records into per-category figures. Implementations must be free of I/O.</summary>
 public interface IInventoryAggregator

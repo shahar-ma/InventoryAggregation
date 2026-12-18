@@ -1,22 +1,21 @@
+﻿namespace InventoryAggregation.Tests.Configuration;
+
+using System.Diagnostics.CodeAnalysis;
 using InventoryAggregation.Api.Configuration;
 using Microsoft.Extensions.Options;
-using System.Diagnostics.CodeAnalysis;
 
-namespace InventoryAggregation.Tests.Configuration;
-
+/// <summary>
+/// Verifies that valid HTTPS authentication options pass validation.
+/// </summary>
 public class InventoryApiOptionsValidatorTests
 {
-    private readonly InventoryApiOptionsValidator _sut = new();
-
-    private static InventoryApiOptions Valid() => new() { BaseUrl = "https://inventory.example.com/", ApiKey = "secret" };
-
     private static readonly Dictionary<string, Action<InventoryApiOptions>> ScenarioMutations =
         new()
         {
             ["api-key-control-char"] = o => o.ApiKey = "abc\ndef",
             ["api-key-empty"] = o => o.ApiKey = "  ",
             ["attempt-timeout-zero"] = o => o.Resilience.AttemptTimeout = TimeSpan.Zero,
-            ["base-url-empty"] = o => o.BaseUrl = "",
+            ["base-url-empty"] = o => o.BaseUrl = string.Empty,
             ["base-url-ftp"] = o => o.BaseUrl = "ftp://localhost/",
             ["base-url-http-remote"] = o => o.BaseUrl = "http://inventory.example.com/",
             ["base-url-relative"] = o => o.BaseUrl = "/api",
@@ -25,7 +24,7 @@ public class InventoryApiOptionsValidatorTests
             ["concurrency-high"] = o => o.MaxConcurrentRequests = 17,
             ["concurrency-low"] = o => o.MaxConcurrentRequests = 0,
             ["failure-retry-delay-negative"] = o => o.FailureRetryDelay = TimeSpan.FromSeconds(-1),
-            ["header-empty"] = o => o.ApiKeyHeaderName = "",
+            ["header-empty"] = o => o.ApiKeyHeaderName = string.Empty,
             ["header-invalid"] = o => o.ApiKeyHeaderName = "X Api Key",
             ["max-pages-high"] = o => o.MaxPages = 10_001,
             ["max-pages-low"] = o => o.MaxPages = 0,
@@ -43,31 +42,110 @@ public class InventoryApiOptionsValidatorTests
             ["total-timeout-not-greater"] = o => o.Resilience.TotalTimeout = o.Resilience.AttemptTimeout,
         };
 
-    [Fact]
-    public void Validate_AcceptsTheDefaultsPlusABaseUrlAndKey() =>
-        Assert.True(_sut.Validate(null, Valid()).Succeeded);
+    private readonly InventoryApiOptionsValidator sut = new();
 
+    /// <summary>
+    /// Verifies that compatible combinations of cache duration and stale window pass validation.
+    /// </summary>
+    /// <param name="cacheDuration">The cache duration string parsed into a <see cref="TimeSpan"/>.</param>
+    /// <param name="maxStale">The maximum stale duration string parsed into a <see cref="TimeSpan"/>.</param>
     [Theory]
-    [InlineData("http://localhost:5000/")]
-    [InlineData("http://127.0.0.1/")]
-    public void Validate_AllowsPlainHttpForLoopbackHosts(string baseUrl)
+    [InlineData("00:05:00", "00:15:00")] // stale window on top of a positive cache duration
+    [InlineData("00:05:00", "00:00:00")] // stale serving off
+    [InlineData("00:00:00", "00:00:00")] // caching off entirely
+    public void ValidateAcceptsConsistentCacheAndStaleSettings(string cacheDuration, string maxStale)
     {
-        var options = Valid();
-        options.BaseUrl = baseUrl;
+        var options = new InventoryApiOptions
+        {
+            BaseUrl = "https://inventory.example.com/",
+            ApiKey = "secret",
+            CacheDuration = TimeSpan.Parse(cacheDuration, System.Globalization.CultureInfo.InvariantCulture),
+            MaxStale = TimeSpan.Parse(maxStale, System.Globalization.CultureInfo.InvariantCulture),
+        };
 
-        Assert.True(_sut.Validate(null, options).Succeeded);
+        Assert.True(sut.Validate(null, options).Succeeded);
     }
 
+    /// <summary>
+    /// Verifies that default options with a valid base URL and API key pass validation.
+    /// </summary>
     [Fact]
-    public void Validate_AllowsCachingAndFailureRetryDelayToBeDisabledWithZero()
+    public void ValidateAcceptsTheDefaultsPlusABaseUrlAndKey() =>
+    Assert.True(sut.Validate(null, Valid()).Succeeded);
+
+    /// <summary>
+    /// Verifies that setting cache duration and failure retry delay to <see cref="TimeSpan.Zero"/> is permitted.
+    /// </summary>
+    [Fact]
+    public void ValidateAllowsCachingAndFailureRetryDelayToBeDisabledWithZero()
     {
         var options = Valid();
         options.CacheDuration = TimeSpan.Zero;
         options.FailureRetryDelay = TimeSpan.Zero;
 
-        Assert.True(_sut.Validate(null, options).Succeeded);
+        Assert.True(sut.Validate(null, options).Succeeded);
     }
 
+    /// <summary>
+    /// Verifies that plain HTTP URLs are allowed for loopback hosts.
+    /// </summary>
+    /// <param name="baseUrl">The loopback base URL under test.</param>
+    [Theory]
+    [InlineData("http://localhost:5000/")]
+    [InlineData("http://127.0.0.1/")]
+    public void ValidateAllowsPlainHttpForLoopbackHosts(string baseUrl)
+    {
+        var options = Valid();
+        options.BaseUrl = baseUrl;
+
+        Assert.True(sut.Validate(null, options).Succeeded);
+    }
+
+    /// <summary>
+    /// Verifies that a negative stale duration reports a negative value error when caching is disabled.
+    /// </summary>
+    [Fact]
+    public void ValidateRejectsANegativeMaxStaleWithoutAlsoReportingTheCachingRelationship()
+    {
+        var options = new InventoryApiOptions
+        {
+            BaseUrl = "https://inventory.example.com/",
+            ApiKey = "secret",
+            CacheDuration = TimeSpan.Zero,
+            MaxStale = TimeSpan.FromMinutes(-1),
+        };
+
+        ValidateOptionsResult result = sut.Validate(null, options);
+
+        var failure = Assert.Single(result.Failures!);
+        Assert.Contains("MaxStale must not be negative", failure);
+    }
+
+    /// <summary>
+    /// Verifies that a positive stale duration is rejected when caching is disabled.
+    /// </summary>
+    [Fact]
+    public void ValidateRejectsServingStaleDataWhenCachingIsDisabled()
+    {
+        var options = new InventoryApiOptions
+        {
+            BaseUrl = "https://inventory.example.com/",
+            ApiKey = "secret",
+            CacheDuration = TimeSpan.Zero,
+            MaxStale = TimeSpan.FromMinutes(15),
+        };
+
+        var result = sut.Validate(null, options);
+
+        Assert.True(result.Failed);
+        Assert.Contains(result.Failures, failure => failure.Contains("MaxStale requires a positive CacheDuration"));
+    }
+
+    /// <summary>
+    /// Verifies that invalid or unsafe option combinations fail validation with the expected error fragment.
+    /// </summary>
+    /// <param name="scenario">The name of the invalid options scenario to apply.</param>
+    /// <param name="expectedFragment">The expected substring in the validation failure message.</param>
     [Theory]
     [InlineData("base-url-empty", "InventoryApi:BaseUrl")]
     [InlineData("base-url-relative", "InventoryApi:BaseUrl")]
@@ -97,82 +175,37 @@ public class InventoryApiOptionsValidatorTests
     [InlineData("throughput-low", "BreakerMinimumThroughput")]
     [InlineData("sampling-too-short", "BreakerSamplingDuration")]
     [InlineData("break-too-short", "BreakerBreakDuration")]
-    public void Validate_RejectsUnsafeOrUnusableSettings(string scenario, string expectedFragment)
+    public void ValidateRejectsUnsafeOrUnusableSettings(string scenario, string expectedFragment)
     {
         var options = Valid();
         Apply(scenario, options);
 
-        var result = _sut.Validate(null, options);
+        var result = sut.Validate(null, options);
 
         Assert.True(result.Failed);
         Assert.Contains(result.Failures, failure => failure.Contains(expectedFragment));
     }
 
+    /// <summary>
+    /// Verifies that an unknown scenario name throws <see cref="ArgumentOutOfRangeException"/>.
+    /// </summary>
     [Fact]
     [ExcludeFromCodeCoverage]
-    public void Validate_RejectsUnsafeOrUnusableSettingsThrows()
+    public void ValidateRejectsUnsafeOrUnusableSettingsThrows()
     {
         var options = Valid();
         Assert.Throws<ArgumentOutOfRangeException>(() => Apply("Invalid", options));
     }
 
+    /// <summary>
+    /// Verifies that validation collects and returns all independent configuration failures at once.
+    /// </summary>
     [Fact]
-    public void Validate_RejectsServingStaleData_WhenCachingIsDisabled()
+    public void ValidateReportsEveryProblemAtOnce()
     {
-        var options = new InventoryApiOptions
-        {
-            BaseUrl = "https://inventory.example.com/",
-            ApiKey = "secret",
-            CacheDuration = TimeSpan.Zero,
-            MaxStale = TimeSpan.FromMinutes(15),
-        };
+        var options = new InventoryApiOptions { BaseUrl = string.Empty, ApiKey = string.Empty };
 
-        var result = _sut.Validate(null, options);
-
-        Assert.True(result.Failed);
-        Assert.Contains(result.Failures, failure => failure.Contains("MaxStale requires a positive CacheDuration"));
-    }
-
-    [Fact]
-    public void Validate_RejectsANegativeMaxStale_WithoutAlsoReportingTheCachingRelationship()
-    {
-        var options = new InventoryApiOptions
-        {
-            BaseUrl = "https://inventory.example.com/",
-            ApiKey = "secret",
-            CacheDuration = TimeSpan.Zero,
-            MaxStale = TimeSpan.FromMinutes(-1),
-        };
-
-        ValidateOptionsResult result = _sut.Validate(null, options);
-
-        var failure = Assert.Single(result.Failures!);
-        Assert.Contains("MaxStale must not be negative", failure);
-    }
-
-    [Theory]
-    [InlineData("00:05:00", "00:15:00")]   // stale window on top of a positive cache duration
-    [InlineData("00:05:00", "00:00:00")]   // stale serving off
-    [InlineData("00:00:00", "00:00:00")]   // caching off entirely
-    public void Validate_AcceptsConsistentCacheAndStaleSettings(string cacheDuration, string maxStale)
-    {
-        var options = new InventoryApiOptions
-        {
-            BaseUrl = "https://inventory.example.com/",
-            ApiKey = "secret",
-            CacheDuration = TimeSpan.Parse(cacheDuration, System.Globalization.CultureInfo.InvariantCulture),
-            MaxStale = TimeSpan.Parse(maxStale, System.Globalization.CultureInfo.InvariantCulture),
-        };
-
-        Assert.True(_sut.Validate(null, options).Succeeded);
-    }
-
-    [Fact]
-    public void Validate_ReportsEveryProblemAtOnce()
-    {
-        var options = new InventoryApiOptions { BaseUrl = "", ApiKey = "" };
-
-        var result = _sut.Validate(null, options);
+        var result = sut.Validate(null, options);
 
         Assert.Equal(2, result.Failures!.Count());
     }
@@ -188,4 +221,5 @@ public class InventoryApiOptionsValidatorTests
         throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "Unknown scenario.");
     }
 
+    private static InventoryApiOptions Valid() => new() { BaseUrl = "https://inventory.example.com/", ApiKey = "secret" };
 }

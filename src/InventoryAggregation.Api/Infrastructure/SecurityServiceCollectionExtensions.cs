@@ -1,19 +1,12 @@
+namespace InventoryAggregation.Api.Infrastructure;
+
+using System.Security.Claims;
+using System.Threading.RateLimiting;
 using InventoryAggregation.Api.Configuration;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
-using System.Security.Claims;
-using System.Threading.RateLimiting;
-
-namespace InventoryAggregation.Api.Infrastructure;
-
-/// <summary>Authorization policy names used by the API.</summary>
-public static class SecurityPolicies
-{
-    /// <summary>Policy required to read aggregated inventory reports.</summary>
-    public const string InventoryRead = "InventoryRead";
-}
 
 /// <summary>
 /// Registers JWT Bearer authentication, policy-based authorization, and per-caller rate limiting.
@@ -73,9 +66,17 @@ public static class SecurityServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>
+    /// Determines whether the specified <see cref="ClaimsPrincipal"/> contains a <c>scope</c> or <c>scp</c> claim
+    /// that includes <paramref name="requiredScope"/> as a space-delimited token.
+    /// </summary>
+    /// <param name="user">The claims principal to inspect for scope claims.</param>
+    /// <param name="requiredScope">The exact scope value required by the caller.</param>
+    /// <returns>
+    /// <see langword="true"/> if a matching scope claim contains <paramref name="requiredScope"/>; otherwise, <see langword="false"/>.
+    /// </returns>
     internal static bool HasScope(ClaimsPrincipal user, string requiredScope) =>
         user.Claims.Any(c =>
             c.Type is "scope" or "scp" &&
             c.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(requiredScope, StringComparer.Ordinal));
 }
-

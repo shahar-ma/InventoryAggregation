@@ -1,8 +1,8 @@
+namespace InventoryAggregation.Api.Inventory;
+
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-
-namespace InventoryAggregation.Api.Inventory;
 
 /// <summary>
 /// Source-generated JSON metadata for the upstream wire format. Compared with reflection-based serialization it removes the

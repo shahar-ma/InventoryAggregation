@@ -1,11 +1,11 @@
-using InventoryAggregation.Api.Infrastructure;
-using Polly;
-using Polly.Timeout;
+namespace InventoryAggregation.Api.Inventory;
+
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
-
-namespace InventoryAggregation.Api.Inventory;
+using InventoryAggregation.Api.Infrastructure;
+using Polly;
+using Polly.Timeout;
 
 /// <summary>
 /// Typed <see cref="HttpClient"/> (created through <c>IHttpClientFactory</c>) for the Inventory API. Retries, attempt and

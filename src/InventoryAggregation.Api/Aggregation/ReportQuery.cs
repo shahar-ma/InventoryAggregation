@@ -1,6 +1,6 @@
-using System.Globalization;
-
 namespace InventoryAggregation.Api.Aggregation;
+
+using System.Globalization;
 
 /// <summary>The field the category list can be sorted by.</summary>
 public enum QuerySortField
@@ -29,6 +29,6 @@ public sealed record ReportQuery(
     bool IncludeZero = false,
     QuerySortField? SortBy = QuerySortField.Category)
 {
-    /// <summary>A canonical text form of the query, used to vary the response ETag.</summary>
+    /// <summary>Gets a canonical text form of the query, used to vary the response ETag.</summary>
     public string Key => string.Create(CultureInfo.InvariantCulture, $"{Category?.ToUpperInvariant()}|{MinValue}|{IncludeZero}|{SortBy}");
-};
+}

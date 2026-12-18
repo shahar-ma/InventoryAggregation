@@ -1,6 +1,6 @@
-using Microsoft.Extensions.Options;
-
 namespace InventoryAggregation.Api.Configuration;
+
+using Microsoft.Extensions.Options;
 
 /// <summary>
 /// Fails fast at startup on missing or unsafe configuration (no API key, plain-http remote host, settings the resilience

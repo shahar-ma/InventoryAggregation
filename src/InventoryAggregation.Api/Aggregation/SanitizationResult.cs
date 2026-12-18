@@ -1,6 +1,6 @@
-using InventoryAggregation.Api.Domain;
-
 namespace InventoryAggregation.Api.Aggregation;
+
+using InventoryAggregation.Api.Domain;
 
 /// <summary>
 /// Represents the outcome of validating and sanitizing a collection of raw inventory records.

@@ -1,6 +1,6 @@
-using Microsoft.Extensions.Options;
-
 namespace InventoryAggregation.Api.Configuration;
+
+using Microsoft.Extensions.Options;
 
 /// <summary>
 /// Fails fast at startup on missing or unsafe JWT authentication settings.
@@ -37,4 +37,3 @@ public sealed class AuthOptionsValidator : IValidateOptions<AuthOptions>
     private static bool IsPermittedScheme(Uri uri) =>
         uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback);
 }
-

@@ -1,6 +1,6 @@
-using InventoryAggregation.Api.Domain;
-
 namespace InventoryAggregation.Api.Contracts;
+
+using InventoryAggregation.Api.Domain;
 
 /// <summary>Maps internal <see cref="InventoryReport"/> domain models to HTTP response contracts.</summary>
 public static class InventoryReportMapper
@@ -41,11 +41,13 @@ public static class InventoryReportMapper
                     Id: category.MostRecentlyUpdated.Id,
                     Name: category.MostRecentlyUpdated.Name,
                     LastUpdated: category.MostRecentlyUpdated.LastUpdatedUtc),
-                Items: [.. category.Items
+                Items: [
+                    .. category.Items
                     .Select(static item => new ItemResponse(
                         Id: item.Id,
                         Name: item.Name,
                         Price: item.Price,
                         Quantity: item.Quantity,
-                        LastUpdated: item.LastUpdatedUtc))]);
+                        LastUpdated: item.LastUpdatedUtc)),
+                       ]);
 }
