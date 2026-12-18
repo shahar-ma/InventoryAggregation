@@ -1,6 +1,6 @@
-using InventoryAggregation.Api.Domain;
-
 namespace InventoryAggregation.Api.Aggregation;
+
+using InventoryAggregation.Api.Domain;
 
 /// <summary>
 /// Validation and conversion helpers for <see cref="RawInventoryRecord"/> instances received from upstream.

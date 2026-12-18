@@ -1,6 +1,6 @@
-using InventoryAggregation.Api.Inventory;
-
 namespace InventoryAggregation.Api.Infrastructure;
+
+using InventoryAggregation.Api.Inventory;
 
 /// <summary>
 /// High-performance (source-free <see cref="LoggerMessage"/>) log methods for the service. Event ids are unique per message:
@@ -112,11 +112,11 @@ internal static class InventoryLoggingExtensions
         => LogApiPageCallTimeoutDelegate(logger, page, exception);
 
     /// <summary>
-    /// Log that getting or creating a report failed
+    /// Log that getting or creating a report failed.
     /// </summary>
     /// <param name="logger">The logger to write to.</param>
-    /// <param name="failure">The type of failure failure</param>
-    /// <param name="fetchedAtUtc">The time of requesting the report</param>
+    /// <param name="failure">The type of failure failure.</param>
+    /// <param name="fetchedAtUtc">The time of requesting the report.</param>
     /// <param name="exception">An optional related exception.</param>
     internal static void LogGetOrCreateReportFailure(this ILogger logger, InventoryDataFailure failure, DateTimeOffset fetchedAtUtc, Exception? exception = null)
         => LogGetOrCreateReportFailureDelegate(logger, failure, fetchedAtUtc, exception);

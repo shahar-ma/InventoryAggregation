@@ -1,6 +1,6 @@
-using InventoryAggregation.Api.Domain;
-
 namespace InventoryAggregation.Api.Aggregation;
+
+using InventoryAggregation.Api.Domain;
 
 /// <summary>
 /// The required aggregation: drop zero-quantity records, group by category, then total value, count, most recently
@@ -111,23 +111,23 @@ public sealed class InventoryAggregator : IInventoryAggregator
     /// <summary>Running totals for one category while the input is streamed once.</summary>
     private sealed class CategoryAccumulator
     {
-        private readonly List<InventoryRecord> _items = [];
-        private InventoryRecord? _mostRecent;
-        private decimal _total;
+        private readonly List<InventoryRecord> items = [];
+        private InventoryRecord? mostRecent;
+        private decimal total;
 
         /// <summary>Folds one available record into the category's figures.</summary>
         /// <param name="record">The record to add; its quantity is already known to be positive.</param>
         public void Add(InventoryRecord record)
         {
-            _items.Add(record);
-            _total += record.Price * record.Quantity;
+            items.Add(record);
+            total += record.Price * record.Quantity;
 
             // Newest wins; on equal timestamps the lowest id wins so the result is deterministic.
-            if (_mostRecent is null
-                || record.LastUpdatedUtc > _mostRecent.LastUpdatedUtc
-                || (record.LastUpdatedUtc == _mostRecent.LastUpdatedUtc && record.Id < _mostRecent.Id))
+            if (mostRecent is null
+                || record.LastUpdatedUtc > mostRecent.LastUpdatedUtc
+                || (record.LastUpdatedUtc == mostRecent.LastUpdatedUtc && record.Id < mostRecent.Id))
             {
-                _mostRecent = record;
+                mostRecent = record;
             }
         }
 
@@ -135,15 +135,15 @@ public sealed class InventoryAggregator : IInventoryAggregator
         /// <returns>The category's figures and its items ordered by id.</returns>
         public CategoryAggregate Build()
         {
-            _items.Sort(static (a, b) => a.Id.CompareTo(b.Id));
+            items.Sort(static (a, b) => a.Id.CompareTo(b.Id));
 
             // The display name is the spelling used by the lowest-id record in the group.
             return new CategoryAggregate(
-                _items[0].Category,
-                Math.Round(_total, 2, MidpointRounding.AwayFromZero),
-                _items.Count,
-                _mostRecent!,
-                _items);
+                items[0].Category,
+                Math.Round(total, 2, MidpointRounding.AwayFromZero),
+                items.Count,
+                mostRecent!,
+                items);
         }
     }
 }

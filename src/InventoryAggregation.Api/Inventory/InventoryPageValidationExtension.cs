@@ -15,7 +15,9 @@ internal static class InventoryPageValidationExtension
         {
             var requestProblem = p.ValidateRequest(requestedPageSize);
             if (requestProblem is not null)
+            {
                 return requestProblem;
+            }
         }
         else
         {
@@ -31,7 +33,9 @@ internal static class InventoryPageValidationExtension
         }
 
         if (!p.IsValid(page, out string? message))
+        {
             return message;
+        }
 
         return null;
     }

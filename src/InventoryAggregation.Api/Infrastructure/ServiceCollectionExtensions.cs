@@ -1,3 +1,7 @@
+namespace InventoryAggregation.Api.Infrastructure;
+
+using System.Net;
+using System.Net.Http.Headers;
 using InventoryAggregation.Api.Aggregation;
 using InventoryAggregation.Api.Configuration;
 using InventoryAggregation.Api.Endpoints;
@@ -8,10 +12,6 @@ using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
 using Polly;
-using System.Net;
-using System.Net.Http.Headers;
-
-namespace InventoryAggregation.Api.Infrastructure;
 
 /// <summary>
 /// Provides dependency injection registration extensions for the Inventory Aggregation service and its upstream HTTP client.
@@ -80,7 +80,7 @@ public static class ServiceCollectionExtensions
             {
                 Title = "Inventory Aggregation API",
                 Version = "v1",
-                Description = "Aggregates inventory records by category. Requires a Bearer JWT with the inventory.read scope. The API key for the upstream Inventory API is configured server-side."
+                Description = "Aggregates inventory records by category. Requires a Bearer JWT with the inventory.read scope. The API key for the upstream Inventory API is configured server-side.",
             });
 
             options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
@@ -88,14 +88,14 @@ public static class ServiceCollectionExtensions
                 Type = SecuritySchemeType.Http,
                 Scheme = "bearer",
                 BearerFormat = "JWT",
-                Description = "Enter a valid Bearer JWT."
+                Description = "Enter a valid Bearer JWT.",
             });
             options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
             {
-                [new OpenApiSecuritySchemeReference("Bearer", document)] = []
+                [new OpenApiSecuritySchemeReference("Bearer", document)] = [],
             });
 
-            var xmlFile = $"{typeof(InventoryAggregation.Api.ApiMarker).Assembly.GetName().Name}.xml";
+            var xmlFile = $"{typeof(ApiMarker).Assembly.GetName().Name}.xml";
             options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, xmlFile));
         });
 
@@ -143,6 +143,7 @@ public static class ServiceCollectionExtensions
     private static void ConfigureClient(IServiceProvider services, HttpClient client)
     {
         var options = services.GetRequiredService<IOptions<InventoryApiOptions>>().Value;
+
         // Trailing slash so relative request URIs append to (rather than replace) any path in the base address.
 #pragma warning disable S1075 // The slash only normalizes the configured URI.
         client.BaseAddress = new Uri(options.BaseUrl.TrimEnd('/') + "/", UriKind.Absolute);
@@ -174,6 +175,7 @@ public static class ServiceCollectionExtensions
     {
         // Never follow redirects: the API key header must not be forwarded to another host.
         AllowAutoRedirect = false,
+
         // Refresh DNS regularly even though the typed client may be held for a while.
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
         AutomaticDecompression = DecompressionMethods.All,

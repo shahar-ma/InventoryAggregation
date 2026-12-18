@@ -1,3 +1,5 @@
+namespace InventoryAggregation.Api.Endpoints;
+
 using InventoryAggregation.Api.Aggregation;
 using InventoryAggregation.Api.Contracts;
 using InventoryAggregation.Api.Infrastructure;
@@ -5,15 +7,13 @@ using InventoryAggregation.Api.Inventory;
 using InventoryAggregation.Api.Reporting;
 using Microsoft.AspNetCore.Http.HttpResults;
 
-namespace InventoryAggregation.Api.Endpoints;
-
 /// <summary>Defines HTTP endpoints for querying aggregated inventory reports.</summary>
 public static class InventoryEndpoints
 {
-    private static readonly string[] validSortNames = Enum.GetNames<QuerySortField>();
-
     /// <summary>Route path for the aggregated inventory categories endpoint.</summary>
     public const string CategoriesRoute = "/api/inventory/categories";
+
+    private static readonly string[] ValidSortNames = Enum.GetNames<QuerySortField>();
 
     /// <summary>Maps the inventory category report endpoint.</summary>
     /// <param name="routes">The endpoint route builder to add the route to.</param>
@@ -53,7 +53,7 @@ public static class InventoryEndpoints
         try
         {
             sortBy ??= "Category";
-            var query = new ReportQuery(category, minValue, includeZero, Enum.Parse<QuerySortField>(sortBy,true));
+            var query = new ReportQuery(category, minValue, includeZero, Enum.Parse<QuerySortField>(sortBy, true));
             var report = await reports.GetReportAsync(query, cancellationToken);
             return TypedResults.Ok(InventoryReportMapper.ToResponse(report));
         }
@@ -61,23 +61,6 @@ public static class InventoryEndpoints
         {
             return ToProblem(ex);
         }
-    }
-
-    private static Dictionary<string, string[]> ValidateQuery(decimal? minValue, string? sortBy)
-    {
-        var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
-
-        if (minValue is < 0)
-        {
-            errors["minValue"] = ["minValue must be greater than or equal to 0."];
-        }
-
-        if (sortBy is not null && !validSortNames.Contains(sortBy, StringComparer.InvariantCultureIgnoreCase))
-        {
-            errors["sortBy"] = [$"sortBy must be one of: {string.Join(", ", validSortNames)}."];
-        }
-
-        return errors;
     }
 
     // Deliberately generic: upstream details (hostnames, status codes, ids) stay in the logs, not in the response.
@@ -95,5 +78,22 @@ public static class InventoryEndpoints
             title: title,
             detail: "A complete and consistent inventory dataset could not be retrieved. Please try again later.",
             extensions: new Dictionary<string, object?> { ["code"] = code });
+    }
+
+    private static Dictionary<string, string[]> ValidateQuery(decimal? minValue, string? sortBy)
+    {
+        var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
+
+        if (minValue is < 0)
+        {
+            errors["minValue"] = ["minValue must be greater than or equal to 0."];
+        }
+
+        if (sortBy is not null && !ValidSortNames.Contains(sortBy, StringComparer.InvariantCultureIgnoreCase))
+        {
+            errors["sortBy"] = [$"sortBy must be one of: {string.Join(", ", ValidSortNames)}."];
+        }
+
+        return errors;
     }
 }

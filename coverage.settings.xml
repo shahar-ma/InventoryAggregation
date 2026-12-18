@@ -7,7 +7,7 @@
         <ModulePath>.*InventoryAggregation\.Api\.dll$</ModulePath>
       </Include>
     </ModulePaths>
-    <SkipAutoProperties>True</SkipAutoProperties>
+    <SkipAutoProperties>false</SkipAutoProperties>
 	<Attributes>
 		<Exclude>
 			<Attribute>^System\.Diagnostics\.DebuggerHiddenAttribute$</Attribute>

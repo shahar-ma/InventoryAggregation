@@ -1,3 +1,6 @@
+﻿namespace InventoryAggregation.Tests.Benchmarks;
+
+using System.Diagnostics.CodeAnalysis;
 using BenchmarkDotNet.Columns;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Diagnosers;
@@ -5,21 +8,24 @@ using BenchmarkDotNet.Jobs;
 using BenchmarkDotNet.Loggers;
 using BenchmarkDotNet.Running;
 using BenchmarkDotNet.Toolchains.InProcess.NoEmit;
-using System.Diagnostics.CodeAnalysis;
 
-namespace InventoryAggregation.Tests.Benchmarks;
-
+/// <summary>
+/// Tests and opt-in runner verifying correctness and execution of the aggregation and pagination benchmarks.
+/// </summary>
 public class BenchmarkTests
 {
-    /// <summary>Opt-in switch: the real measurement run is slow, so it only happens when explicitly requested.</summary>
+    /// <summary>Gets a value indicating whether the <c>INVENTORY_RUN_BENCHMARKS</c> environment variable is enabled.</summary>
+    /// <remarks>Opt-in switch: the real measurement run is slow, so it only happens when explicitly requested.</remarks>
     public static bool RunBenchmarks =>
         string.Equals(Environment.GetEnvironmentVariable("INVENTORY_RUN_BENCHMARKS"), "true", StringComparison.OrdinalIgnoreCase);
 
-    // The two facts below always run: they keep the benchmark code compiling AND correct, so a benchmark can never silently
-    // measure the wrong thing.
+    // The two facts below always run: they keep the benchmark code compiling AND correct, so a benchmark can never silently measure the wrong thing.
 
+    /// <summary>
+    /// Verifies that <see cref="AggregationBenchmarks"/> methods return valid and consistent counts.
+    /// </summary>
     [Fact]
-    public void AggregationBenchmarks_ComputeCorrectResults()
+    public void AggregationBenchmarksComputeCorrectResults()
     {
         var benchmarks = new AggregationBenchmarks { RecordCount = 2_000 };
         benchmarks.Setup();
@@ -29,13 +35,17 @@ public class BenchmarkTests
         Assert.Equal(benchmarks.Aggregate(), benchmarks.SanitizeAndAggregate());
     }
 
+    /// <summary>
+    /// Verifies that <see cref="PagedFetchBenchmarks.FetchAllPagesAsync"/> retrieves all expected records.
+    /// </summary>
+    /// <returns>A task representing the asynchronous test execution.</returns>
     [Fact]
-    public async Task PagedFetchBenchmark_RetrievesTheWholeDataset()
+    public async Task PagedFetchBenchmarkRetrievesTheWholeDataset()
     {
         var benchmarks = new PagedFetchBenchmarks { Concurrency = 4 };
         benchmarks.Setup();
 
-        Assert.Equal(PagedFetchBenchmarks.TotalRecords, await benchmarks.FetchAllPages());
+        Assert.Equal(PagedFetchBenchmarks.TotalRecords, await benchmarks.FetchAllPagesAsync());
     }
 
     /// <summary>

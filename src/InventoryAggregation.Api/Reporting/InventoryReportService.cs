@@ -1,8 +1,8 @@
+namespace InventoryAggregation.Api.Reporting;
+
 using InventoryAggregation.Api.Aggregation;
 using InventoryAggregation.Api.Domain;
 using InventoryAggregation.Api.Inventory;
-
-namespace InventoryAggregation.Api.Reporting;
 
 /// <summary>
 /// Orchestrates retrieve -> sanitize -> aggregate and assembles the statistics. Scoped, so each report build resolves
@@ -11,7 +11,7 @@ namespace InventoryAggregation.Api.Reporting;
 /// <param name="source">The record source responsible for fetching and deduplicating the complete upstream dataset.</param>
 /// <param name="aggregator">The aggregator that filters, groups, and sorts sanitized inventory records by category.</param>
 /// <param name="cache">The singleton cache storing the most recently sanitized dataset batch.</param>
-/// <param name="clock">The time provider used to stamp dataset fetch and report generation times.</param> 
+/// <param name="clock">The time provider used to stamp dataset fetch and report generation times.</param>
 public sealed class InventoryReportService(
     IInventoryRecordSource source,
     IInventoryAggregator aggregator,

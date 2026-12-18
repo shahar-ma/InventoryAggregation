@@ -1,6 +1,6 @@
-using InventoryAggregation.Api.Domain;
-
 namespace InventoryAggregation.Api.Aggregation;
+
+using InventoryAggregation.Api.Domain;
 
 /// <summary>
 /// Turns raw upstream records into validated ones. A record that cannot be trusted (missing or negative values) is

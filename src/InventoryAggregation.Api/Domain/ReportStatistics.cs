@@ -1,6 +1,6 @@
-using InventoryAggregation.Api.Aggregation;
-
 namespace InventoryAggregation.Api.Domain;
+
+using InventoryAggregation.Api.Aggregation;
 
 /// <summary>Data-quality counts and retrieval metadata for a generated inventory report.</summary>
 /// <param name="RecordsRetrieved">Total raw records retrieved before deduplication.</param>
@@ -15,7 +15,7 @@ namespace InventoryAggregation.Api.Domain;
 /// <param name="IsComplete">
 /// <see langword="false"/> when the number of records received does not match the total the upstream reported, i.e. the
 /// figures may be missing data. Always <see langword="true"/> when the upstream reported no total.
-/// </param> 
+/// </param>
 public sealed record ReportStatistics(
     int RecordsRetrieved,
     int DuplicatesDiscarded,

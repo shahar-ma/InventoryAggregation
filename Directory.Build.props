@@ -9,5 +9,8 @@
     <AnalysisLevel>latest</AnalysisLevel>
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
+	<AnalysisMode>AllEnabledByDefault</AnalysisMode>
+	<EnableNETAnalyzers>true</EnableNETAnalyzers>
+	<StaticAnalysisCodeType>ProdExe,Test,Benchmark</StaticAnalysisCodeType>
   </PropertyGroup>
 </Project>

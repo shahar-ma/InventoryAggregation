@@ -1,6 +1,6 @@
-using InventoryAggregation.Api.Domain;
-
 namespace InventoryAggregation.Api.Reporting;
+
+using InventoryAggregation.Api.Domain;
 
 /// <summary>Represents the validated and deduplicated upstream dataset stored in <see cref="ReportCache"/>.</summary>
 /// <param name="Records">Validated inventory records ready for per-request filtering and aggregation.</param>

@@ -1,6 +1,6 @@
-using InventoryAggregation.Api.Domain;
-
 namespace InventoryAggregation.Api.Inventory;
+
+using InventoryAggregation.Api.Domain;
 
 /// <summary>The de-duplicated dataset as retrieved from upstream (records are still unvalidated).</summary>
 /// <param name="Records">The unique records, in page order. Entries may be <see langword="null"/> or incomplete; the sanitizer reports them.</param>
@@ -15,7 +15,7 @@ public sealed record RetrievedInventory(
     int? ReportedTotalRecords = null)
 {
     /// <summary>
-    /// <see langword="false"/> when the number of records received (unique plus discarded duplicates) differs from
+    /// Gets a value indicating whether <see langword="false"/> the number of records received (unique plus discarded duplicates) differs from
     /// <see cref="ReportedTotalRecords"/>, meaning figures built from <see cref="Records"/> may be missing data.
     /// Always <see langword="true"/> when the upstream reported no total.
     /// </summary>

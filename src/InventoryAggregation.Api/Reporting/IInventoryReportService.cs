@@ -1,7 +1,7 @@
+namespace InventoryAggregation.Api.Reporting;
+
 using InventoryAggregation.Api.Aggregation;
 using InventoryAggregation.Api.Domain;
-
-namespace InventoryAggregation.Api.Reporting;
 
 /// <summary>
 /// Defines the application service responsible for retrieving, caching, and aggregating inventory reports.
